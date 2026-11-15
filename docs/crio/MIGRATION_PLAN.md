@@ -1,0 +1,231 @@
+# cRIO migration plan
+
+Status: **proposed**, branch `crio-migration`.
+
+How to get from the cDAQ + PANDA stand to the design in
+[ARCHITECTURE.md](ARCHITECTURE.md). Phases 1 to 3 need no hardware and can start
+now. Phase 0 needs the cRIO in hand and can run alongside them.
+
+## How the branch is used
+
+- `crio-migration` is a long-lived integration branch. Each phase lands as one
+  or more pull requests into it.
+- `main` keeps receiving test-day fixes for the current stand. Merge `main`
+  into `crio-migration` regularly so the two do not drift.
+- **The legacy drivers keep working on this branch until Phase 6.** At any
+  commit, `npm run stand` still runs the stand as it is wired today, and
+  `npm test` passes. New code is added beside the old, not in place of it.
+- Before cutover, tag `main` as `pre-crio` so the cDAQ + PANDA software can
+  always be recovered.
+
+The working tree had uncommitted changes when the branch was created (MOE
+wiring and the channel editor). They were carried over untouched and are not
+part of the migration commits.
+
+## Phase 0 — Hardware bring-up and de-risking
+
+Needs the cRIO. Everything here is a measurement or a purchase decision, and
+several of them can change the design, so do them first.
+
+| # | Task | Why |
+|---|---|---|
+| 0.1 | Record the exact controller model and slot count | Six modules need an 8-slot chassis (ARCHITECTURE §3.1) |
+| 0.2 | Install the NI Linux RT image and NI-DAQmx; get SSH access; set all slots to Real-Time (NI-DAQmx) mode | Baseline |
+| 0.3 | Record the Python version on the image and confirm `import nidaqmx` works on the controller | The controller is written to that version. **If `nidaqmx` cannot run on the target, stop and revisit the runtime decision** |
+| 0.4 | Move the 9208, 9237 and both 9211s into the cRIO and read them with the channel setup from `daq_streamer.py` | Confirms the acquisition code carries over, and the module names on a cRIO |
+| 0.5 | Measure the real update rate of each module | Sets what a 200 Hz scan can actually see |
+| 0.6 | Scan benchmark: an empty scan loop at 100 and 200 Hz with all input tasks running, for one hour, logging period and jitter | The acceptance test for Python on this target |
+| 0.7 | Measure the coil current of every solenoid type and the igniter | Chooses the output module, or shows a driver board is needed |
+| 0.8 | Choose and buy the output module(s) | Candidates to check against 0.7: NI 9472 and 9474 (8 channels, sourcing), NI 9477 (32 channels, sinking), NI 9485 (8 solid-state relays). Verify ratings on the datasheets |
+| 0.9 | With an output energized: kill the controller process, then pull Ethernet, then pull cRIO power. Record what the output does each time | The dead-man design depends on the answer |
+| 0.10 | Check which NI watchdog facilities exist on this controller under Linux RT | A possible second layer under the dead-man relay |
+| 0.11 | Choose and bench-test a missing-pulse relay for valve bus power | ARCHITECTURE §6.3 |
+| 0.12 | Decide on valve current feedback: keep it (add an input module and shunts) or drop it | Replaces the PANDA's `dcStatus` |
+| 0.13 | Decide whether to replace the two 9211s with one faster, denser thermocouple module | Frees a slot and removes the slowest read on the stand |
+| 0.14 | Fix the pad network: static addresses, which interface the cRIO binds to, cable or bridge | Needed by the protocol |
+
+**Exit:** 0.3 passes. 0.6 shows the 99.9th percentile of scan jitter under 2 ms
+and no overruns in an hour at the chosen rate. Output modules are ordered. The
+behaviour in 0.9 is written down.
+
+If 0.6 fails at 200 Hz, run at 100 Hz. If it fails at 100 Hz, the scan loop is
+rewritten in C++ behind the same interfaces; phases 1 to 3 are unaffected.
+
+## Phase 1 — The contract and a walking skeleton
+
+No hardware. Goal: a valve click in the browser travels to a controller process
+and back, with a simulated stand behind it.
+
+| # | Task |
+|---|---|
+| 1.1 | Freeze [PROTOCOL.md](PROTOCOL.md) as version 1 after review |
+| 1.2 | `crio/controller/`: process skeleton, scan loop with self-timing, the I/O interface, the comms process |
+| 1.3 | `io/plant.py` and `server/crio/plant-server.js`: the existing JS simulators as the plant |
+| 1.4 | `server/crio/link.js`: connect, reconnect, heartbeat with the stop-when-deaf rule, request/reply |
+| 1.5 | `server/crio/remote-stand.js`: `RemoteStandController` with `snapshot()` in the existing shape |
+| 1.6 | `--driver=crio-sim` and `--driver=crio` in `server/index.js` and the startup window |
+| 1.7 | Minimal controller state: valve outputs, `valve.set`, `safe_all`, telemetry |
+| 1.8 | The `CRIO` link chip with scan rate and jitter |
+| 1.9 | Tests on both sides, and CI running `npm test` plus the Python tests |
+
+**Exit:** with `--driver=crio-sim`, the Control Grid, P&ID and Data pages work
+against the local controller, and a recording produces a CSV in the existing
+format.
+
+## Phase 2 — Control core on the controller
+
+No hardware. Goal: everything `state.js` and the loop modules do today, done by
+the controller, with the same behaviour.
+
+| # | Task | Ported from |
+|---|---|---|
+| 2.1 | ARM / DISARM / ABORT, the command gate, momentary actuators, auto-disarm, abort states | `server/state.js`, `force-valves.test.js` |
+| 2.2 | `BangBang` block: band, max pulse, dwell, vent, leak limit, valve ownership | `gn2-press.js`, `bb-firmware.js`, `bangbang.js` |
+| 2.3 | Regulator instances from config: tank press, GN2 press with its overpressure close, GOX purge with its start-of-sequence interlock | `gn2-press.js`, `gox-purge.js` |
+| 2.4 | Stand-wide trips, including `abortAbove` | `bangbang.js`, `sequencer.js` |
+| 2.5 | Tare in the controller, before unit conversion, with the existing refusals | `daq_streamer.py`, `state.js` |
+| 2.6 | Link-loss policy and its tests | new |
+| 2.7 | Bundle store: staged, active, previous; boot into last good | new |
+| 2.8 | Black-box logger and `log.list` / `log.fetch` | new |
+| 2.9 | Rebind the bang-bang cards, the GN2 card and the GOX purge card to blocks | `public/js/gn2-card.js`, `gox-purge.js`, `chrome.js` |
+| 2.10 | `replay` I/O backend | new |
+
+Each JS test file for a ported module is carried across case by case. A module's
+port is done when every one of its cases has a passing Python counterpart.
+
+**Exit:** in the simulator, an operator can arm, pressurize both tanks on
+bang-bang, trip an abort, and clear it, and can pull the GC process mid-test and
+see the controller follow the link-loss policy.
+
+## Phase 3 — StandScript and sequences
+
+No hardware. Goal: scripts and timeline sequences both run on the controller.
+
+| # | Task |
+|---|---|
+| 3.1 | Checker: parse with `ast`, whitelist, name resolution against the stand config, diagnostics with file and line |
+| 3.2 | Interpreter: rules, `ton`/`tof`/edges, variables, parameters, the per-scan step budget, faults |
+| 3.3 | Sequences: `wait`, `at`, `wait_until`, `guard`, `run`, `hold_point` |
+| 3.4 | `trip`, `permit`, `@when` |
+| 3.5 | Compile JSON timeline sequences, gates and abort conditions onto the same engine; port `sequencer.test.js` |
+| 3.6 | `server/crio/program-store.js`: `scripts/<stand>/`, check, bundle, upload, activate, the sync chip, the generated `standscript.pyi` |
+| 3.7 | Scripts page: editor, diagnostics, upload, online view, parameters, hold-point Proceed |
+| 3.8 | Rewrite the COPV Press Tool as a script with hold points; keep the tool's panel as its front end |
+| 3.9 | Write Draco's and MOE's interlocks and trips as scripts, and review them as a team |
+| 3.10 | A script author's guide in the user's guide, with worked examples |
+
+**Exit:** the shipped HOT FIRE sequence runs in the simulator from both the
+timeline form and a script form with the same valve timing, and a replay of a
+recorded hot fire through the trips gives the expected result.
+
+## Phase 4 — Real I/O
+
+Needs the cRIO and the output modules.
+
+| # | Task |
+|---|---|
+| 4.1 | `io/daqmx.py` inputs: the acquisition code from `daq_streamer.py`, restructured to publish into the input image |
+| 4.2 | `io/daqmx.py` outputs: digital output tasks, normally-open polarity, the dead-man toggle |
+| 4.3 | The cRIO wiring section of the hardware files for Draco and MOE; validation that a valve's safe state is its de-energized state |
+| 4.4 | Channels tab: cRIO modules and output lines in place of PANDA DC channels |
+| 4.5 | `crio/deploy/`: install, update, start at boot, roll back; one command from the GC laptop |
+| 4.6 | Valve current feedback, if 0.12 kept it |
+| 4.7 | Bench test: every input against a known source, every output against a meter or an unpressurized valve |
+
+**Exit:** on the bench, every channel in both wiring files is verified by
+actuating or stimulating it, and the tests from 0.9 are repeated with the real
+controller and the dead-man relay in place.
+
+## Phase 5 — Stand integration
+
+| # | Step | Passes when |
+|---|---|---|
+| 5.1 | Install the cRIO, output wiring, arm relay and dead-man on the stand | Wiring matches the hardware file, checked by a second person |
+| 5.2 | Unpressurized valve walk: every valve from GC, watched at the valve | Every tag moves the right valve in the right direction |
+| 5.3 | Calibration check: every PT against a reference gauge, load cells against known weights, TCs against ambient and an ice bath | Readings agree with the last cDAQ calibration within tolerance |
+| 5.4 | Fault drills, unpressurized: pull the GC Ethernet, kill the GC server, kill the controller, cut cRIO power, hit the e-stop, each while armed with valves open | The stand ends safe every time, by the layer expected |
+| 5.5 | Dry run of every sequence, unpressurized | Timing matches the timeline; the black box and CSV agree |
+| 5.6 | Low-pressure GN2: bang-bang on both tanks, leak check, trips set low and tripped on purpose | Regulation is inside the band; each trip aborts |
+| 5.7 | Waterflow or cold flow with the full sequence | A complete data set from both recordings |
+| 5.8 | Go / no-go review, then hot fire | Team sign-off |
+
+Nothing in 5.6 onward happens until every drill in 5.4 has passed.
+
+## Phase 6 — Cutover and cleanup
+
+After one full test campaign on the cRIO.
+
+| # | Task |
+|---|---|
+| 6.1 | Tag `main` as `pre-crio`; merge `crio-migration` |
+| 6.2 | Delete the code in the table below |
+| 6.3 | Make `crio-sim` the default driver |
+| 6.4 | Rewrite README sections: Connecting real hardware, Bang-bang pressure control, Safety model, Comms loss, Architecture, Testing. Update `GC_USERS_GUIDE.md`. Archive `HANDOVER_COMMS.md` |
+
+### What gets deleted at cutover
+
+| File | Replaced by |
+|---|---|
+| `server/hal/panda.js`, `bb-protocol.js`, `bb-firmware.js`, `sequence-protocol.js` and their tests | The cRIO controller; nothing speaks the PANDA protocol any more |
+| `server/hal/nidaq.js`, `server/hal/devices/daq_streamer.py` | `crio/controller/io/daqmx.py` |
+| `server/hal/composite.js`, `udp.js`, `serial.js`, `index.js` | `server/crio/link.js` |
+| `server/bangbang.js`, `gn2-press.js`, `gox-purge.js`, `press-step.js`, `sequencer.js` | Controller blocks and the script engine; GC keeps thin request wrappers |
+| `server/state.js` | `server/crio/remote-stand.js` on GC, `crio/controller/stand.py` on the cRIO |
+| `server/tools/panda-tap.js`, `tap-hub.js` | A protocol tap on the cRIO link, if wanted |
+| `server/hal/simulator.js`, `sim-moe.js` | **Kept**, behind `plant-server.js` |
+
+## Feature parity checklist
+
+Everything the current system does, and where it lands. A row is done when it
+works in the simulator and has a test.
+
+| Feature | Phase |
+|---|---|
+| Valve command, toggle, SAFE ALL, momentary auto-revert | 1, 2 |
+| ARM, DISARM, ABORT, clear, auto-disarm, abort sequence | 2 |
+| Safe-direction commands always permitted | 2 |
+| One owner per valve; owned valves drawn yellow | 2 |
+| Tank bang-bang with max pulse, dwell, auto-vent, leak trip, `abortAbove` | 2 |
+| GN2 press loop, overpressure close, selectable PT | 2 |
+| GOX purge loop and its sequence interlock | 2 |
+| Tare, tare all, clear, tare chip, refusals | 2 |
+| Per-channel "why no reading" status | 1, 4 |
+| Timeline autosequences, gates, gated valve steps, `setValves`, fail sequences | 3 |
+| Sequence keybinds, confirm, sidebar HOLD display | 3 |
+| COPV Press Tool | 3 |
+| Config save rules while armed; reload of every station | 3 |
+| CSV recording with events, derived columns, `.meta.json` | 1 |
+| PT and valve alerts, timers, spectator, PIN | unchanged |
+| Link chips with age | 1 |
+| Valve current feedback (`dcStatus`) | 4, if kept |
+| Predictive valve shutoff | **dropped unless someone asks for it**; it was a PANDA firmware feature |
+| PANDA autosequencer option | dropped; every sequence runs on the cRIO |
+| Board-side PT and its separate tare | dropped; the regulator reads the same transducer the screen does |
+
+## Open decisions
+
+These need an answer from the team, not from the code.
+
+| # | Decision | Needed by | Recommendation |
+|---|---|---|---|
+| D1 | Link-loss policy: finish the sequence then safe, abort at once, or hold | Phase 2 | Finish, then safe and disarm at 10 s. Needs a safety review |
+| D2 | Output module, and whether a driver board is needed | Phase 0 | From the measured coil currents |
+| D3 | Keep valve current feedback | Phase 0 | Keep it if the budget allows; it has caught wiring faults before |
+| D4 | Replace the 9211s | Phase 0 | Yes if an 8-slot chassis is not available; otherwise optional |
+| D5 | Dead-man relay part and where it sits in the valve power path | Phase 0 | Downstream of the e-stop, upstream of the output modules' supply |
+| D6 | Does a rule fault abort the stand | Phase 3 | Yes |
+| D7 | May rules and trips be activated while armed | Phase 3 | No |
+| D8 | Where scripts live: one folder per stand in this repo | Phase 3 | Yes, `scripts/draco/`, `scripts/moe/`, tracked |
+| D9 | Shared token for the cRIO link, and who may be commander | Phase 1 | One commander, token in the stand config |
+
+## Risks
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| `nidaqmx` for Python does not run on the cRIO's Linux RT image | The runtime decision is wrong | Test 0.3 comes first. Fallback is a small C or C++ I/O process with the Python logic unchanged above it |
+| Python scan jitter is too high | Late valve commands | Test 0.6; two-process design; fall back to 100 Hz, then to a C++ scan loop |
+| Outputs stay energized when the controller dies | A valve held open with nothing in control | Test 0.9; the dead-man relay; fail-safe wiring |
+| The Python ports drift from the JS behaviour | An interlock that used to hold no longer does | Case-by-case test porting; the JS stays until its counterpart passes |
+| The branch lives a long time | Painful merges | Additive changes only until Phase 6; merge `main` in often |
+| Scripts give members more authority than they are ready for | An unreviewed interlock change on test day | The check and upload path, activation rules, the sync chip, scripts tracked in git and reviewed like code |
+| Two stands, one controller design | MOE flight-side differences surface late | Build and test both wiring files from Phase 1 on |
