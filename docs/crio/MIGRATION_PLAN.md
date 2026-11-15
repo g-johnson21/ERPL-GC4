@@ -67,6 +67,8 @@ and back, with a simulated stand behind it.
 | 1.7 | Minimal controller state: valve outputs, `valve.set`, `safe_all`, telemetry |
 | 1.8 | The `CRIO` link chip with scan rate and jitter |
 | 1.9 | Tests on both sides, and CI running `npm test` plus the Python tests |
+| 1.10 | A minimal ARM latch, pulled forward from 2.1: `requiresArm` valves cannot leave their safe state while disarmed, through the one command gate. The pages refuse to open any such valve while the stand reads disarmed, so without it no valve could be opened from the browser. ABORT, auto-disarm and the rest of 2.1 stay in Phase 2 |
+| 1.11 | Comms is a thread for now, not the separate process of ARCHITECTURE section 4.2. The boundary is kept: the scan talks to comms only through an inbox queue and a non-blocking outbox. The process split is deferred, and is a change to `link.py` and those two objects |
 
 **Exit:** with `--driver=crio-sim`, the Control Grid, P&ID and Data pages work
 against the local controller, and a recording produces a CSV in the existing

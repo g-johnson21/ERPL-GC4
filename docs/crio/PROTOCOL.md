@@ -44,6 +44,22 @@ cRIO -> {"re":1,"ok":true,"result":{
   node that is not a cRIO, such as the vehicle avionics, may implement a subset
   of this protocol or be reached through an adapter that presents the same
   operations.
+  The names, and what a node that lists one accepts:
+
+  | Cap | Covers |
+  |---|---|
+  | `valves` | `valve.set`, `safe_all`, and `valves` in telemetry |
+  | `arm` | `arm`, and `armed` in telemetry |
+  | `sim` | `sim.set`, and the `sim` block in telemetry (plant backend only) |
+  | `feedback` | `amps`, `energized` and `fault` per valve |
+  | `blocks` | `block.set`, `block.vent`, `block.abort`, and `blocks` |
+  | `sequences` | `seq.start`, `seq.stop`, `seq.proceed`, and `sequence` |
+  | `scripts` | `param.set`, `rule.enable`, and `rules`, `vars`, `params` |
+  | `bundle` | `bundle.*` |
+  | `blackbox` | `log.list`, `log.fetch` |
+  | `tare` | `tare`, and `tare` in telemetry |
+
+  `hb`, `hello` and `abort` are not capabilities: every node answers them.
 - `role` is `commander` or `monitor`. **There is one commander.** A second
   commander is refused while the first one's heartbeat is alive. Monitors may
   only subscribe to telemetry and events.
@@ -76,7 +92,7 @@ reports that as such and takes the next telemetry frame as the truth.
 |---|---|---|
 | `hello` | `proto`, `role`, `client`, `token` | First message on a connection |
 | `hb` | none | Heartbeat. No reply. See §5 |
-| `arm` | `armed` | |
+| `arm` | `armed` | Changes permission only: arming lets `requiresArm` valves leave their safe state, disarming takes that away. Neither moves a valve |
 | `abort` | `reason` | Always accepted |
 | `abort.clear` | none | Leaves the stand disarmed |
 | `valve.set` | `valve`, `state` | Through the command gate |
@@ -126,6 +142,27 @@ At `telemetry.streamRateHz`. The scan runs faster; this is a sample of it.
 `t` is the cRIO's monotonic clock in seconds and is what orders events. `time`
 is its wall clock. `seq` increases by one per frame, so GC can see drops.
 
+A valve's `at` is on the same monotonic clock as `t`. GC puts it on its own
+clock through the frame that carried it: wall time of the event is
+`time - (t - at)`. Nothing else about the cRIO's wall clock is trusted.
+
+The `scan` fields, measured over a window of the last two seconds of scans
+(at least 100):
+
+| Field | Meaning |
+|---|---|
+| `hz` | The configured scan rate |
+| `periodMs` | Mean start-to-start interval |
+| `jitterMs` | Mean absolute deviation of that interval from `1000 / hz` |
+| `jitterMaxMs` | The largest single deviation in the window. Optional |
+| `maxMs` | The longest scan's own work time in the window, from first phase to last |
+| `overruns` | Scans since start whose work took longer than the period. Not windowed |
+
+A telemetry frame from the `plant` I/O backend may also carry a `sim` object,
+the simulator's hand valves and regulators (`manual`, `regulators`), which the
+P&ID draws and `sim.set` works. Real I/O backends never send it, and a client
+that does not know it ignores it.
+
 For each valve, `amps` is the measured coil current, `energized` is that current
 against the channel's threshold, and `fault` is set when the measured state has
 disagreed with the commanded one for longer than the settling time.
@@ -139,7 +176,7 @@ stale channel.
 | `ev` | Fields | When |
 |---|---|---|
 | `log` | `t`, `level`, `message`, `src` | Every event-log line. GC writes these into the CSV `event` column |
-| `state` | a full snapshot | On any change of arm, abort or sequence state, without waiting for the next telemetry frame |
+| `state` | a full snapshot | On any change of arm, abort or sequence state, without waiting for the next telemetry frame. Also once, to that connection only, right after a successful `hello`, so GC adopts the stand's state at once |
 | `hold` | `token`, `message`, `sequence` | A sequence reached a `hold_point` |
 | `fault` | `unit`, `file`, `line`, `message`, `action` | A script or the controller faulted |
 | `bundle` | `hash`, `status` | Staged, activated or refused |

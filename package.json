@@ -9,7 +9,8 @@
     "sim": "node server/index.js --driver=simulator",
     "stand": "node server/index.js --driver=stand",
     "dev": "node --watch server/index.js",
-    "test": "node --test \"server/**/*.test.js\" \"public/js/**/*.test.js\""
+    "test": "node --test \"server/**/*.test.js\" \"public/js/**/*.test.js\"",
+    "test:crio": "python -m unittest discover -s crio/tests -t crio"
   },
   "engines": {
     "node": ">=18"

@@ -5,6 +5,8 @@
  *   node server/index.js                      simulator (default), port 8080
  *   node server/index.js --driver=udp --host=192.168.1.50
  *   node server/index.js --driver=serial --port-name=COM4 --baud=921600
+ *   node server/index.js --driver=crio-sim    real Python controller on this laptop, simulated plant
+ *   node server/index.js --driver=crio --crio-host=192.168.1.20 [--crio-port=7400]
  *   node server/index.js --port=8080 --config=config/stand.json
  *   node server/index.js --allow-remote-control  allow network operator stations
  *   node server/index.js --spectator-port=9090   read-only view elsewhere
@@ -27,6 +29,7 @@ import { valveWiringChanged, inventory } from '../public/js/wiring-model.js';
 import { TapHub } from './tools/tap-hub.js';
 import { createDriver, driverNames } from './hal/index.js';
 import { StandController } from './state.js';
+import { createCrioStand } from './crio/launch.js';
 import { createSpectatorServer } from './spectator.js';
 import { createAccessGate, safeNext, validPin, LOGIN_PAGE } from './auth.js';
 
@@ -42,6 +45,8 @@ const ALLOW_REMOTE_CONTROL = args['allow-remote-control'] === true || args['allo
 const CONTROL_BIND = ALLOW_REMOTE_CONTROL ? BIND : '127.0.0.1';
 const CONFIG_PATH = path.resolve(ROOT, args.config ?? 'config/stand.json');
 const DRIVER_NAME = args.driver ?? process.env.GC_DRIVER ?? 'simulator';
+/** The cRIO drivers have no HAL driver: the stand itself is remote (server/crio/). */
+const CRIO_DRIVER = DRIVER_NAME === 'crio' || DRIVER_NAME === 'crio-sim';
 
 /**
  * The read-only viewing port — see spectator.js.
@@ -155,6 +160,7 @@ const WIRING_LIVE = DRIVER_NAME === 'stand';
 
 let driver;
 let driverOptions;
+let crio = null;
 try {
   driverOptions = {
     host: args.host,
@@ -177,13 +183,22 @@ try {
     onEvent: (message, level) => emitDriverEvent(message, level),
     onRaw: tapHub ? (direction, bytes) => tapHub.write(direction, bytes) : undefined,
   };
-  driver = createDriver(DRIVER_NAME, driverOptions);
+  if (CRIO_DRIVER) {
+    crio = await createCrioStand({
+      driverName: DRIVER_NAME, configStore, args, root: ROOT,
+      onEvent: (message, level) => emitDriverEvent(message, level),
+    });
+  } else {
+    driver = createDriver(DRIVER_NAME, driverOptions);
+  }
 } catch (err) {
-  console.error(`\n  DRIVER ERROR\n  ${err.message}\n  Available drivers: ${driverNames().join(', ')}\n`);
+  console.error(`\n  DRIVER ERROR\n  ${err.message}\n  Available drivers: ${[...driverNames(), 'crio', 'crio-sim'].join(', ')}\n`);
   process.exit(1);
 }
+// Backstop for a hard exit that skips shutdown(): never leave the child running.
+process.on('exit', () => crio?.kill());
 
-const stand = new StandController(configStore, driver, ROOT);
+const stand = crio ? crio.stand : new StandController(configStore, driver, ROOT);
 standRef = stand;
 
 /**
@@ -208,6 +223,7 @@ try {
   await stand.start();
 } catch (err) {
   console.error(`\n  DRIVER STARTUP FAILED\n  ${err.message}\n`);
+  await crio?.close();
   process.exit(1);
 }
 
@@ -350,7 +366,7 @@ server.listen(PORT, CONTROL_BIND, () => {
           `  ${'-'.repeat(58)}`,
         ]
       : []),
-    `  Driver     ${driver.status.name}  (${driver.status.detail})`,
+    `  Driver     ${stand.driver.status.name}  (${stand.driver.status.detail})`,
     // The PIN itself is never printed: the banner is what gets read over a
     // shoulder, which is the whole reason there is a PIN.
     access.enabled
@@ -458,32 +474,33 @@ async function handleApi(req, res, pathname, url) {
     }
 
     case 'POST /api/arm':
-      return sendJson(res, 200, withState(stand.setArmed(body.armed, who)));
+      return sendJson(res, 200, withState(await stand.setArmed(body.armed, who)));
 
     case 'POST /api/abort':
-      return sendJson(res, 200, withState(stand.abort(body.reason || 'Operator abort')));
+      return sendJson(res, 200, withState(await stand.abort(body.reason || 'Operator abort')));
 
     case 'POST /api/abort/clear':
-      return sendJson(res, 200, withState(stand.clearAbort(who)));
+      return sendJson(res, 200, withState(await stand.clearAbort(who)));
 
     case 'POST /api/alerts/mute':
       return sendJson(res, 200, withState(stand.setAlertsMuted(body.muted, who)));
 
     case 'POST /api/valve': {
-      const result = body.toggle
+      // Awaited: a remote stand answers after a round trip to its node.
+      const result = await (body.toggle
         ? stand.toggleValve(body.id, { source: who })
-        : stand.commandValve(body.id, body.state, { source: who });
+        : stand.commandValve(body.id, body.state, { source: who }));
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     case 'POST /api/safe-all':
-      stand.safeAll(who);
+      await stand.safeAll(who);
       return sendJson(res, 200, withState({ ok: true }));
 
     // Zero instrumentation against its current reading:
     //   { sensors: ['PT1','PT4'] } | { kind: 'pressure' }  [, clear: true ]
     case 'POST /api/tare': {
-      const result = stand.tare(body, who);
+      const result = await stand.tare(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -491,12 +508,12 @@ async function handleApi(req, res, pathname, url) {
     // transducers behind it reporting exactly what they did before:
     //   { tanks: ['TK-LOX'] } | {}  [, clear: true ]
     case 'POST /api/tank-level/tare': {
-      const result = stand.tareTankLevels(body, who);
+      const result = await stand.tareTankLevels(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     case 'POST /api/controller': {
-      const result = stand.bangbang.set(body.id, body, who);
+      const result = await stand.bangbang.set(body.id, body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -504,25 +521,25 @@ async function handleApi(req, res, pathname, url) {
     // ended by the server on target or timeout.
     //   { target: psi, timeoutMs } | { stop: true } | { vent: true }
     case 'POST /api/press-step': {
-      const result = body.vent
+      const result = await (body.vent
         ? stand.pressStep.vent(who)
         : body.stop
           ? stand.pressStep.stop(body.reason || 'stopped by operator', who)
-          : stand.pressStep.start({ target: body.target, timeoutMs: body.timeoutMs }, who);
+          : stand.pressStep.start({ target: body.target, timeoutMs: body.timeoutMs }, who));
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     // The software GN2 bang-bang loop (MOE COPV fill):
     //   { sensor, setpoint, deadband, maxOpenMs, minIntervalMs, overpressure, enabled }, any subset
     case 'POST /api/gn2-press': {
-      const result = stand.gn2Press.set(body, who);
+      const result = await stand.gn2Press.set(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     // Draco GOX purge controller (PB6 on the Dragon TC):
     //   { enable: true, openAt, closeAt, maxOpenMs } | { enable: false } | { openAt, closeAt, maxOpenMs }
     case 'POST /api/gox-purge': {
-      const result = stand.goxPurge.set(body, who);
+      const result = await stand.goxPurge.set(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -531,12 +548,12 @@ async function handleApi(req, res, pathname, url) {
       return sendJson(res, result.ok ? 200 : 409, { ...result, state: stand.snapshot() });
     }
     case 'POST /api/sequence/start': {
-      const result = stand.sequencer.start(body.id, who);
+      const result = await stand.sequencer.start(body.id, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     case 'POST /api/sequence/stop': {
-      const result = stand.sequencer.stop(body.reason || 'Stopped by operator', who);
+      const result = await stand.sequencer.stop(body.reason || 'Stopped by operator', who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -556,7 +573,7 @@ async function handleApi(req, res, pathname, url) {
     //   { id: 'B2', state: 'open' } | { id: 'B2', toggle: true } | { id: 'R1', psi: 180 }
     case 'POST /api/sim/valve':
     case 'POST /api/sim/regulator': {
-      const result = stand.simCommand(body, who);
+      const result = await stand.simCommand(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -812,6 +829,8 @@ async function shutdown(signal) {
   server.close();
   spectatorServer?.close();
   try { await stand.shutdown(); } catch (err) { console.error('  shutdown error:', err.message); }
+  // After the stand has said SAFE ALL to the controller: stop the child and the plant.
+  try { await crio?.close(); } catch (err) { console.error('  controller stop error:', err.message); }
   console.log('  Stopped.\n');
   process.exit(0);
 }

@@ -1,0 +1,75 @@
+/**
+ * launch.js — builds the RemoteStandController for `--driver=crio-sim` and
+ * `--driver=crio`, so server/index.js stays a switch and not a sub-program.
+ *
+ *   crio-sim   serve the JS physics over a local socket (plant-server.js),
+ *              start the real Python controller against it, connect to it.
+ *   crio       connect to a controller that is already running, at
+ *              --crio-host / --crio-port (default 7400).
+ *
+ * Both take --crio-node (the node id the controller must report; default
+ * "gse") and, for a controller that wants one, --crio-token or GC_CRIO_TOKEN.
+ *
+ * Phase 1 has one node, taken from the command line. A `nodes` list in the
+ * stand config is the next step; RemoteStandController already takes a list.
+ */
+import { PlantServer } from './plant-server.js';
+import { RemoteStandController } from './remote-stand.js';
+import { startLocalController } from './local-controller.js';
+
+/**
+ * @returns {Promise<{ stand: RemoteStandController, close: () => Promise<void>, kill: () => void }>}
+ */
+export async function createCrioStand({ driverName, configStore, args, root, onEvent = () => {} }) {
+  const node = String(args['crio-node'] ?? 'gse');
+  const token = args['crio-token'] ?? process.env.GC_CRIO_TOKEN;
+  const cfg = configStore.get();
+
+  let plant = null;
+  let local = null;
+  let spec;
+
+  if (driverName === 'crio-sim') {
+    plant = new PlantServer({
+      config: cfg,
+      simModel: cfg.meta?.simModel,
+      onEvent: (message, level) => onEvent(`plant: ${message}`, level),
+    });
+    const plantPort = await plant.start();
+    try {
+      local = await startLocalController({
+        root,
+        node,
+        scanHz: Number(args['crio-scan-hz'] ?? 100),
+        // One telemetry frame per recorder/loop tick, so a CSV row is a frame.
+        telemetryHz: cfg.telemetry.sampleRateHz,
+        plant: `127.0.0.1:${plantPort}`,
+        standName: cfg.meta?.standName,
+        token,
+        onLine: (line) => console.log(`[controller] ${line}`),
+      });
+    } catch (err) {
+      await plant.close();
+      throw err;
+    }
+    spec = { id: node, kind: 'crio', host: local.host, port: local.port, token };
+  } else {
+    const host = args['crio-host'];
+    if (!host || host === true) {
+      throw new Error('--driver=crio needs --crio-host=<address of the cRIO> (and --crio-port, default 7400)');
+    }
+    spec = { id: node, kind: 'crio', host, port: Number(args['crio-port'] ?? 7400), token };
+  }
+
+  const stand = new RemoteStandController(configStore, [spec], root, { driverName });
+
+  return {
+    stand,
+    async close() {
+      await local?.stop();
+      await plant?.close();
+    },
+    // Last resort, from a process 'exit' handler: synchronous, no waiting.
+    kill() { local?.kill(); },
+  };
+}

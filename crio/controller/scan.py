@@ -1,0 +1,252 @@
+"""The scan loop: one fixed-period cycle, the same order every time.
+
+    1. INPUTS    take the newest sample of every channel into the input image
+    2. SAFETY    watchdogs and stand-wide trips          (stub until Phase 2)
+    3. BLOCKS    bang-bang regulators                    (stub until Phase 2)
+    4. SCRIPTS   cyclic rules and sequences              (stub until Phase 3)
+    5. GATE      requests from GC and housekeeping commands, each through
+                 Stand.gate()
+    6. OUTPUTS   write the output image
+    7. PUBLISH   hand events and the telemetry frame to the comms side
+
+(ARCHITECTURE section 4.1.)
+
+THE BOUNDARY WITH COMMS
+    The scan never touches a socket. It reads requests from `inbox`, a
+    queue.Queue the link fills, and writes through an `outbox` object with
+    three non-blocking methods: reply(conn, msg), event(msg) and
+    telemetry(frame). In the target design the comms side is a separate
+    process; here it is a thread, but this is the whole interface between the
+    two, so changing that is a change to link.py and to what `inbox` and
+    `outbox` are, not to the scan.
+
+THE SCAN MEASURES ITSELF
+    Period, jitter, the longest scan and the number of overruns go in every
+    telemetry frame (ScanTimer).
+"""
+import queue
+import time
+from collections import deque
+
+PHASES = ("INPUTS", "SAFETY", "BLOCKS", "SCRIPTS", "GATE", "OUTPUTS", "PUBLISH")
+
+
+class ScanTimer(object):
+    """Self-timing bookkeeping, kept apart from the loop so it can be tested
+    with made-up timestamps.
+
+    Definitions (PROTOCOL leaves them open, so these are the ones used):
+      hz         the configured rate
+      periodMs   mean start-to-start interval over the last `window` scans
+      jitterMs   mean absolute deviation of that interval from the nominal
+                 period over the window
+      jitterMaxMs  the largest single deviation in the window
+      maxMs      the longest scan's work time (start to end) in the window
+      overruns   scans, since start, whose work took longer than the period
+
+    Windowed rather than since-start so that a stall at boot does not pin the
+    numbers for the whole run.
+    """
+
+    def __init__(self, hz, window=None):
+        self.hz = float(hz)
+        self.nominal = 1.0 / self.hz
+        if window is None:
+            window = max(100, int(self.hz * 2))
+        self._periods = deque(maxlen=window)
+        self._works = deque(maxlen=window)
+        self._last_start = None
+        self.overruns = 0
+        self.scans = 0
+
+    def begin(self, t):
+        if self._last_start is not None:
+            self._periods.append(t - self._last_start)
+        self._last_start = t
+        self.scans += 1
+
+    def end(self, t):
+        work = t - self._last_start
+        self._works.append(work)
+        if work > self.nominal:
+            self.overruns += 1
+        return work
+
+    def stats(self):
+        if self._periods:
+            n = len(self._periods)
+            mean = sum(self._periods) / n
+            devs = [abs(p - self.nominal) for p in self._periods]
+            jitter = sum(devs) / n
+            jitter_max = max(devs)
+        else:
+            mean = self.nominal
+            jitter = 0.0
+            jitter_max = 0.0
+        return {
+            "hz": self.hz,
+            "periodMs": round(mean * 1000.0, 3),
+            "jitterMs": round(jitter * 1000.0, 3),
+            "jitterMaxMs": round(jitter_max * 1000.0, 3),
+            "maxMs": round((max(self._works) if self._works else 0.0) * 1000.0, 3),
+            "overruns": self.overruns,
+        }
+
+
+class Scan(object):
+    def __init__(self, io, stand, inbox, outbox, hz=100, telemetry_hz=50,
+                 link_info=None, clock=time.monotonic, wall=time.time,
+                 sleep=time.sleep, node="gse"):
+        self.io = io
+        self.stand = stand
+        self.inbox = inbox
+        self.outbox = outbox
+        self.hz = float(hz)
+        self.period = 1.0 / self.hz
+        # One telemetry frame every N scans; at least every scan.
+        self.publish_every = max(1, int(round(self.hz / float(telemetry_hz))))
+        self.link_info = link_info or (lambda: {"hbAgeMs": None, "droppedFrames": 0})
+        self.clock = clock
+        self.wall = wall
+        self.sleep = sleep
+        self.node = node
+        self.timer = ScanTimer(self.hz)
+        self.inputs = None
+        self.seq = 0
+        self.now = clock()
+        self.started = clock()
+        self._scan_no = 0
+        # The phases, in order. Tests read this to pin the order down.
+        self.phases = (
+            ("INPUTS", self.phase_inputs),
+            ("SAFETY", self.phase_safety),
+            ("BLOCKS", self.phase_blocks),
+            ("SCRIPTS", self.phase_scripts),
+            ("GATE", self.phase_gate),
+            ("OUTPUTS", self.phase_outputs),
+            ("PUBLISH", self.phase_publish),
+        )
+
+    # ------------------------------------------------------------ phases ----
+
+    def phase_inputs(self):
+        self.inputs = self.io.read_inputs()
+
+    def phase_safety(self):
+        """Hardware watchdog kick, link watchdog, stand-wide trips. Phase 2."""
+
+    def phase_blocks(self):
+        """Bang-bang regulators. Phase 2."""
+
+    def phase_scripts(self):
+        """Cyclic rules, then running sequences. Phase 3."""
+
+    def phase_gate(self):
+        # Housekeeping commands first (momentary reverts), then whatever GC
+        # asked for. Everything goes through Stand.gate().
+        self.stand.update(self.now)
+        while True:
+            try:
+                conn, msg = self.inbox.get_nowait()
+            except queue.Empty:
+                break
+            self._dispatch(conn, msg)
+
+    def phase_outputs(self):
+        self.io.write_outputs(self.stand.outputs)
+
+    def phase_publish(self):
+        for ev in self.stand.drain_events():
+            self.outbox.event(ev)
+        if self._scan_no % self.publish_every == 0:
+            self.outbox.telemetry(self.frame())
+
+    # ------------------------------------------------------------- frames ----
+
+    def frame(self, ev="telemetry"):
+        """A telemetry frame, or with ev='state' the same body as a state event.
+
+        Built from fresh containers every time: the comms thread encodes it
+        after the scan has moved on, and must never see a dict the scan still
+        mutates.
+        """
+        inp = self.inputs
+        st = self.stand
+        info = self.link_info()
+        frame = {
+            "ev": ev,
+            "seq": self.seq,
+            "t": self.now,
+            "time": self.wall(),
+            "scan": self.timer.stats(),
+            "bundleHash": None,
+            "armed": st.armed,
+            "abort": {"active": False, "reason": None},
+            "readings": dict(inp.readings) if inp else {},
+            "invalid": dict(inp.invalid) if inp else {},
+            "valves": st.valves_frame(),
+            "link": {"hbAgeMs": info.get("hbAgeMs"), "droppedFrames": info.get("droppedFrames", 0)},
+        }
+        if inp and inp.extra:
+            # Backend extras (the plant's hand valves and regulators). Not in
+            # PROTOCOL.md; additive, and a client that does not know a field
+            # ignores it.
+            frame.update(inp.extra)
+        return frame
+
+    def _dispatch(self, conn, msg):
+        rid = msg.get("id")
+        op = msg.get("op")
+        args = msg.get("args")
+        if not isinstance(args, dict):
+            args = {}
+        src = msg.get("src") or "unknown"
+
+        if op == "_hello":
+            # The link finished a hello: give that connection the current
+            # state at once rather than after the next telemetry frame.
+            self.outbox.reply(conn, self.frame("state"))
+            return
+
+        handler = None if (not isinstance(op, str) or op.startswith("_")) else self.stand.ops.get(op)
+        if handler is None:
+            reply = {"re": rid, "ok": False, "error": "unknown op %r" % (op,)}
+        else:
+            ok, err = handler(args, src, self.now)
+            if ok:
+                reply = {"re": rid, "ok": True, "state": self.frame("state")}
+            else:
+                reply = {"re": rid, "ok": False, "error": err}
+        self.outbox.reply(conn, reply)
+
+    # --------------------------------------------------------------- loop ----
+
+    def scan_once(self):
+        start = self.clock()
+        self.now = start
+        self.timer.begin(start)
+        for _name, phase in self.phases:
+            phase()
+        if self._scan_no % self.publish_every == 0:
+            self.seq += 1
+        self._scan_no += 1
+        self.timer.end(self.clock())
+
+    def run(self, stop):
+        """Scan until `stop` (a threading.Event) is set.
+
+        Deadline scheduling: each wake aims at an absolute time, so a late
+        wake is paid back by a shorter sleep and the average rate holds. A scan
+        that runs past more than a whole period does not try to catch up with a
+        burst; it re-anchors and the overrun is counted.
+        """
+        deadline = self.clock()
+        while not stop.is_set():
+            self.scan_once()
+            deadline += self.period
+            now = self.clock()
+            if now >= deadline:
+                if now - deadline > self.period:
+                    deadline = now
+            else:
+                self.sleep(deadline - now)

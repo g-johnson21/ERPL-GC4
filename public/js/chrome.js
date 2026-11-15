@@ -397,7 +397,14 @@ function linkChip(dev, snapshot) {
   // the 2 s timeout", and a stream arriving in half-second lumps looks
   // exactly like a healthy one until the age is on screen.
   const liveAge = dev.connected && dev.name === 'nidaq' && age !== null ? fmtAge(age) : null;
-  const extra = [rate !== null ? fmtHz(rate) : null, liveAge].filter(Boolean);
+  // A controller node reports its own scan timing, and that is the number
+  // worth having on the chip (how fast it runs and how steadily), where the
+  // other devices can only show the rate their frames arrive at.
+  const scan = dev.connected && dev.scan && Number.isFinite(dev.scan.hz) ? dev.scan : null;
+  const scanText = scan
+    ? `${fmtHz(scan.hz)}${Number.isFinite(scan.jitterMs) ? ` ±${scan.jitterMs.toFixed(1)} ms` : ''}`
+    : null;
+  const extra = [scanText ?? (rate !== null ? fmtHz(rate) : null), liveAge].filter(Boolean);
   if (extra.length) node.append(el('span.chip-rate', { text: extra.join(' · ') }));
 
   node.title = [
@@ -406,9 +413,20 @@ function linkChip(dev, snapshot) {
     age !== null ? `last data ${fmtAge(age)} ago`
       : wait !== null ? `no data yet — waiting ${fmtAge(wait)} since acquisition started`
       : 'no data received since startup',
+    ...scanTitle(scan),
     ...rateTitle(dev, rate),
   ].join('\n');
   return node;
+}
+
+/** The scan-timing lines of a controller node's chip tooltip. */
+function scanTitle(scan) {
+  if (!scan) return [];
+  const f = (v) => (Number.isFinite(v) ? v.toFixed(2) : '––');
+  return [
+    `scan ${fmtHz(scan.hz)}, period ${f(scan.periodMs)} ms, jitter ${f(scan.jitterMs)} ms (worst ${f(scan.jitterMaxMs)})`,
+    `longest scan ${f(scan.maxMs)} ms, overruns ${scan.overruns ?? 0}`,
+  ];
 }
 
 /**

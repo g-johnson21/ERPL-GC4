@@ -20,3 +20,4 @@ Thumbs.db
 
 # Python bytecode from the DAQ sidecar.
 __pycache__/
+*.pyc
