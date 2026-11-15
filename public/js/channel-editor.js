@@ -20,6 +20,7 @@ import {
   renameInWiring, removeFromWiring, freeSensorChannel, syncNiSpan, niSpan, hasNiSpan,
   inputsFor, suits, tcType, setTcType, KIND_DEFAULTS, TC_TYPES, DC_CHANNELS,
   NI_MODULES, NI_SLOTS, niModules, canAddNiModule, addNiModule, setNiSlot, removeNiModule,
+  lcCal, setLcCal, lcCalibrated,
 } from './wiring-model.js';
 
 const SENSOR_KINDS = ['pressure', 'temperature', 'force', 'flow', 'level', 'voltage', 'other'];
@@ -636,6 +637,42 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
     }));
   }
 
+  /**
+   * A load cell's calibration on the NI-9237, from its certificate. Without
+   * it the DAQ reports the channel as uncalibrated and it never reads -- so
+   * it is asked for here, and nothing is guessed.
+   */
+  function loadCellFields(s, cal) {
+    const set = (patch) => { setLcCal(hw(), s.id, patch); commit(); };
+    const optNum = (value, onChange) => el('input.mono', {
+      type: 'number', step: 'any', value: Number.isFinite(value) ? String(value) : '', placeholder: 'from the certificate',
+      onchange: (e) => {
+        const v = e.target.valueAsNumber;
+        onChange(e.target.value === '' ? undefined : (Number.isFinite(v) && v > 0 ? v : null));
+      },
+    });
+    const rows = [
+      el('div.ch-row2', {},
+        field('Rated capacity (lbf)', optNum(cal.capacityLbf, (v) => {
+          if (v === null) { toast('Capacity must be a positive number', 'error'); render(); return; }
+          set({ capacityLbf: v });
+        })),
+        field('Rated output (mV/V)', optNum(cal.ratedMvPerV, (v) => {
+          if (v === null) { toast('Rated output must be a positive number', 'error'); render(); return; }
+          set({ ratedMvPerV: v });
+        }))),
+    ];
+    if (Number.isFinite(cal.slope)) {
+      rows.push(el('div.ch-note', {},
+        `A direct slope of ${cal.slope} lbf per V/V is set in the wiring file and overrides capacity and rated output. `,
+        el('button.btn.sm', { type: 'button', text: 'Remove slope', onclick: () => set({ slope: undefined }) })));
+    }
+    rows.push(lcCalibrated(cal)
+      ? el('div.ch-note', { text: 'The NI-9237 converts the bridge to lbf with these: lbf = V/V × capacity ÷ (rated mV/V ÷ 1000). Tare zeroes it.' })
+      : el('div.ch-note.warn', { text: 'Not calibrated: this load cell will not read until both are set. Take them from the load cell\'s calibration certificate.' }));
+    return rows;
+  }
+
   function sensorFields(s) {
     const draft = getDraft();
     const wiring = getWiring();
@@ -731,6 +768,8 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
         rows.push(field('Thermocouple type', select(TC_TYPES.map((t) => [t, `Type ${t}`]), tc, (t) => { setTcType(hw(), s.id, t); commit(); }),
           'Set on the NI 9211 channel; the wrong type reads plausible but wrong temperatures.'));
       }
+      const cal = lcCal(hw(), s.id);
+      if (cal) rows.push(...loadCellFields(s, cal));
       rows.push(el('div.ch-note', { text: `Shown as ch ${s.channel} on the Data page.` }));
     } else {
       rows.push(field('Channel number', num(s.channel, (v) => { s.channel = Math.max(0, Math.round(v)); commit(); }, { step: 1, min: 0 }),

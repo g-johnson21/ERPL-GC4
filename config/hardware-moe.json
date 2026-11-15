@@ -37,7 +37,7 @@
         "channelMeta": {
           "0": {
             "zeroMa": 4,
-            "maxPsi": 1000
+            "maxPsi": 1500
           },
           "2": {
             "maxPsi": 1500,
@@ -142,6 +142,26 @@
             "offset": 0
           }
         }
+      },
+      "lc": {
+        "slot": 1,
+        "channels": 4,
+        "excitationV": 10,
+        "bridgeOhms": 350,
+        "channelMeta": {
+          "0": {
+            "capacityLbf": 3000,
+            "ratedMvPerV": 3
+          },
+          "1": {
+            "capacityLbf": 3000,
+            "ratedMvPerV": 3
+          },
+          "2": {
+            "capacityLbf": 3000,
+            "ratedMvPerV": 3
+          }
+        }
       }
     },
     "channelMap": {
@@ -154,17 +174,18 @@
       "pt9": "LOX-FILL-PT",
       "pt10": "FUEL-FILL-PT",
       "pt11": "GSE-MUSCLE-PT",
-      "pt12": "LOX-VENTURI-INLET",
-      "pt13": "LOX-VENTURI-THROAT",
-      "pt14": "FUEL-VENTURI-INLET",
-      "pt15": "FUEL-VENTURI-THROAT",
       "tc0": "PT1",
       "tc1": "PT2",
       "tc2": "PT3",
       "tc3": "PT4",
       "tc4": "PT6",
       "tc5": "PT5",
-      "tc6": "PT7"
+      "tc6": "PT7",
+      "lc0": "LC1",
+      "lc1": "LC2",
+      "lc2": "LC3",
+      "pt15": "MOE-CHAMBER",
+      "tc7": "LOX-INJECTOR-TC"
     }
   },
   "panda": {
