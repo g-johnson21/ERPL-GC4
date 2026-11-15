@@ -86,9 +86,9 @@ class GateTests(unittest.TestCase):
         calls = []
         real = stand.gate
 
-        def spy(valve_id, state, src, now, internal=False):
+        def spy(valve_id, state, src, now, internal=False, **kw):
             calls.append((valve_id, state, src, internal))
-            return real(valve_id, state, src, now, internal=internal)
+            return real(valve_id, state, src, now, internal=internal, **kw)
 
         stand.gate = spy
         stand.safe_all("op", clock())
@@ -119,7 +119,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(frame["SV-PRESS"]["state"], "closed")
 
     def test_caps_list_only_what_is_implemented(self):
-        self.assertEqual(Stand.caps, ("valves", "arm"))
+        self.assertEqual(Stand.caps, ("valves", "arm", "abort", "blocks", "bundle"))
 
 
 if __name__ == "__main__":

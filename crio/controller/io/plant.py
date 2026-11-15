@@ -21,15 +21,22 @@ import sys
 import threading
 import time
 
-from .base import IOBackend, Inputs
+from .base import IOBackend, Inputs, Tares
 
 STALE_S = 1.0
+# The simulated coil: what the feedback card would read. An energized coil
+# draws COIL_A; current builds over COIL_RISE_S rather than instantly, so the
+# feedback check's settling time is exercised and not just assumed.
+COIL_A = 0.5
+COIL_RISE_S = 0.05
 RESEND_S = 0.25         # the output image is re-sent this often even if unchanged
 CONNECT_TIMEOUT_S = 10.0
 
 
 class PlantIO(IOBackend):
     name = "plant"
+    can_tare = True
+    has_feedback = True
 
     def __init__(self, host, port, node="gse", clock=time.monotonic):
         self.host = host
@@ -54,6 +61,11 @@ class PlantIO(IOBackend):
         self._next_id = 1
         self._stop = threading.Event()
         self._threads = []
+
+        self._tares = Tares()
+        self._coil = {}                     # valve id -> [energized, since]
+        self._normally_open = {}            # valve id -> bool, from the plant's valve table
+        self._stuck = {}                    # valve id -> forced amps (sim.feedback), for fault drills
 
     # ----------------------------------------------------------- lifecycle ----
 
@@ -109,6 +121,7 @@ class PlantIO(IOBackend):
         self._sock = sock
         self._file = f
         self._desc = reply["result"]
+        self._normally_open = dict((v["id"], bool(v.get("normallyOpen"))) for v in self._desc.get("valves", []))
         with self._lock:
             self._connected = True
             self._detail = "%s plant at %s:%d" % (self._desc.get("plant", "plant"), self.host, self.port)
@@ -209,11 +222,60 @@ class PlantIO(IOBackend):
         elif self.clock() - rx > STALE_S:
             why = "no data from the plant for %.1f s" % (self.clock() - rx)
         else:
-            return Inputs(readings=dict(readings), invalid=dict(bad), extra=dict(extra))
+            return Inputs(readings=self._tares.apply(readings), invalid=dict(bad), extra=dict(extra),
+                          feedback=self._feedback())
         sensors = (self._desc or {}).get("sensors", [])
-        return Inputs(readings={}, invalid=dict((s, why) for s in sensors), extra=dict(extra))
+        return Inputs(readings={}, invalid=dict((s, why) for s in sensors), extra=dict(extra),
+                      feedback=self._feedback())
+
+    def _feedback(self):
+        """Simulated coil currents, from the output image last written."""
+        now = self.clock()
+        out = {}
+        for vid, (on, since) in self._coil.items():
+            if vid in self._stuck:
+                out[vid] = self._stuck[vid]
+                continue
+            frac = min(1.0, (now - since) / COIL_RISE_S) if COIL_RISE_S > 0 else 1.0
+            out[vid] = COIL_A * frac if on else COIL_A * (1.0 - frac)
+        return out
+
+    def tare(self, ids, clear):
+        with self._lock:
+            raw = dict(self._readings)
+        return self._tares.tare(ids, clear, raw)
+
+    def tare_status(self):
+        offsets = self._tares.offsets
+        return dict((s, offsets.get(s, 0.0)) for s in (self._desc or {}).get("sensors", []))
+
+    def sim_feedback(self, args):
+        """sim.feedback {valve, amps | null}: force one valve's measured coil
+        current, to drill the feedback fault. Plant backend only."""
+        vid = args.get("valve")
+        if vid not in self._coil and vid not in self._normally_open:
+            return False, 'unknown valve "%s"' % (vid,), {}
+        amps = args.get("amps")
+        if amps is None:
+            self._stuck.pop(vid, None)
+        elif isinstance(amps, (int, float)) and not isinstance(amps, bool):
+            self._stuck[vid] = float(amps)
+        else:
+            return False, "amps must be a number, or null to release", {}
+        return True, None, {"valve": vid, "amps": amps}
 
     def write_outputs(self, outputs):
+        now = self.clock()
+        for vid, state in outputs.items():
+            on = state == ("closed" if self._normally_open.get(vid) else "open")
+            cur = self._coil.get(vid)
+            if cur is None:
+                # First sight of this valve: already settled, not mid-rise.
+                self._coil[vid] = [on, now - COIL_RISE_S]
+            elif cur[0] != on:
+                self._coil[vid] = [on, now]
+        for vid in [v for v in self._coil if v not in outputs]:
+            del self._coil[vid]
         # A copy: the scan keeps mutating its own image.
         image = dict(outputs)
         with self._lock:

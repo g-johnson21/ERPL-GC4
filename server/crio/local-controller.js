@@ -49,12 +49,13 @@ export function findPython() {
  * @param {string} [o.io]            'plant' | 'null'
  * @param {string} [o.standName]
  * @param {string} [o.token]
+ * @param {string} [o.logDir]        where the controller writes its black-box files
  * @param {(line: string) => void} [o.onLine]   controller stderr, line by line
  * @returns {Promise<{ child, host, port, node, stop: () => Promise<void>, kill: () => void }>}
  */
 export function startLocalController({
   root, node = 'gse', port = 0, scanHz = 100, telemetryHz = 50, plant, io = 'plant',
-  standName = '', token, onLine = () => {}, timeoutMs = 15000,
+  standName = '', token, logDir, onLine = () => {}, timeoutMs = 15000,
 }) {
   const py = findPython();
   if (!py) {
@@ -68,6 +69,9 @@ export function startLocalController({
     ...(plant ? ['--plant', plant] : []),
     ...(standName ? ['--stand-name', standName] : []),
     ...(token ? ['--token', token] : []),
+    // Never a --state-dir here: a simulator that boots into the configuration
+    // of its last run would hide what GC sends it.
+    ...(logDir ? ['--log-dir', logDir] : []),
   ];
   const child = spawn(py.cmd, args, { cwd: path.join(root, 'crio'), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 

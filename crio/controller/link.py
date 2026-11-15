@@ -350,7 +350,10 @@ class Link(object):
                 "stand": self.stand_name,
                 "node": self.node,
                 "caps": list(self.caps),
-                "bundleHash": None,
+                "bundleHash": st.get("bundleHash"),
+                # "active" or "previous" when it booted from its own disk; null
+                # when the configuration (if any) came from GC this session.
+                "bundleSource": st.get("bundleSource"),
                 "armed": bool(st.get("armed", False)),
                 "aborted": bool(st.get("aborted", False)),
                 "sequence": None,

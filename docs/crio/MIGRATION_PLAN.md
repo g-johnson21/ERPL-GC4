@@ -96,6 +96,31 @@ the controller, with the same behaviour.
 Each JS test file for a ported module is carried across case by case. A module's
 port is done when every one of its cases has a passing Python counterpart.
 
+### Phase 2 status
+
+| Item | State |
+|---|---|
+| 2.1 ARM / DISARM / ABORT, the gate, momentary, auto-disarm, abort states | **Done.** ABORT applies abort states directly; the abort *sequence* waits for the sequence engine (Phase 3). `forceValves` is a gate fail action and also Phase 3 |
+| 2.2 `BangBang` block | **Done**, except the vent / auto-vent side, which the PANDA owned and whose wiring the configs still mark unverified |
+| 2.3 Regulator instances | Tank press, GN2 press with its overpressure close, and GOX purge: **done**. The purge loop's rule that starting any autosequence turns it off waits for the sequence engine (Phase 3) |
+| 2.4 Stand-wide trips | `abortAbove`: **done**. Sequence abort conditions are Phase 3 |
+| 2.5 Tare | **Done.** `tare` zeroes in the controller, with the refusal for a sensor a live regulator steers on; GC resolves `kind` and groups by node. The tank level tare stays on GC (it is arithmetic over two readings and the P&ID) and shares the legacy functions. "Not during a sequence" waits for Phase 3 |
+| 2.6 Link-loss policy | **Done** for regulators, SAFE ALL and DISARM. `ifSequenceRunning` waits for Phase 3 |
+| 2.7 Bundle store | **Done** for the active and the previous bundle on disk (`--state-dir`), booting into the last good one, with `hello.bundleSource`. `--driver=crio-sim` passes no state dir on purpose. **No staged bundle** and no `bundle.check`, `upload` or `get` (PROTOCOL 6.1) |
+| 2.8 Black box | **Done.** `--log-dir`, one CSV per armed period, written on its own thread, `log.list` / `log.fetch`. GC lists the files per node (`GET /api/crio/logs`), streams a download (`GET /api/crio/logs/download/<node>/<name>`, control port only), and the header's recordings list shows them as a second group. `--driver=crio-sim` writes to `data/crio-blackbox/` (git-ignored) |
+| 2.9 Card rebinding | Bang-bang, GN2 and GOX purge cards work through adapters in `remote-stand.js`; the GOX card is unchanged. The bang-bang card hides its PANDA-only controls (VENT, ABORT SIDE, auto-vent, predictive shutoff, board-PT tare) when the controller's snapshot says `pandaFeatures: false`, which is what the cRIO drivers say. Legacy drivers draw it exactly as before. The card's wording is still the board's ("board PT", "PUSH CONFIG", "config sent to Panda") |
+| 2.10 Replay backend | **Done** (`--io replay --replay FILE`) |
+| 2.11 Valve current feedback | **Done.** The controller checks coil current every scan and reports `amps`, `energized`, `fault`; the plant backend simulates it and `sim.feedback` forces a value to drill a fault (GC: `simCommand({id, amps})`, `POST /api/sim/valve`). GC fills `valves[id].dc` in the shape the pages read, and a fault shows on the Control Grid card and the valve hover card (so also on the P&ID) in the existing colours. A fault is an alert unless `feedback.trip` is set (D3a). The per-valve trip option is not built |
+| Header sync chip | **Done.** A node whose configuration differs from the screen's shows `CONFIG DIFFERS` on its link chip (warn colour); in sync is in the tooltip only |
+| Auto-vent | **Not ported.** The PANDA's vent / auto-vent side is not on the controller, and its controls are hidden on the cRIO drivers |
+| COPV press step | **Not started** (planned as a script in Phase 3; the tool's panel returns "not available") |
+| Shutdown of `crio-sim` | Verified on Windows: a real Ctrl+C (CTRL_C_EVENT to the server's console) made GC log SAFE ALL and DISARM, stop the plant, print "Stopped." and exit, and the Python child exited with it. A GC killed outright also takes the controller with it (its stdin closes). Not tried on Linux or macOS |
+
+One behaviour differs from the legacy stand on purpose. A hand command that
+takes a regulator's valve toward safe is accepted and turns the regulator off,
+for every regulator. Legacy refused it for the tank loops and accepted it for
+the GN2 loop.
+
 **Exit:** in the simulator, an operator can arm, pressurize both tanks on
 bang-bang, trip an abort, and clear it, and can pull the GC process mid-test and
 see the controller follow the link-loss policy.

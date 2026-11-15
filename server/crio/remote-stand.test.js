@@ -15,7 +15,7 @@ import path from 'node:path';
 import { EventEmitter, once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
-import { RemoteStandController } from './remote-stand.js';
+import { RemoteStandController, validLogName } from './remote-stand.js';
 import { StandController } from '../state.js';
 import { ConfigStore } from '../config-store.js';
 import { SimulatorDriver } from '../hal/simulator.js';
@@ -80,7 +80,7 @@ function makeConfig(over = {}) {
       { id: 'P1', name: 'Press One', units: 'psi', decimals: 1, warnHigh: 100 },
       { id: 'P2', name: 'Press Two', units: 'psi', decimals: 1 },
     ],
-    bangbang: [{ id: 'bb-1', side: 'L', setpoint: 400, deadband: 10 }],
+    bangbang: [{ id: 'bb-1', side: 'L', sensor: 'P1', valve: 'V1', setpoint: 400, deadband: 10 }],
     autosequences: [],
     ...over,
   };
@@ -144,7 +144,10 @@ test('snapshot() has every field StandController.snapshot() has, in the same sha
   }
   assert.deepEqual(Object.keys(snap.controllers), Object.keys(realSnap.controllers));
   for (const id of Object.keys(realSnap.controllers)) {
-    assert.deepEqual(Object.keys(snap.controllers[id]).sort(), Object.keys(realSnap.controllers[id]).sort());
+    // `pandaFeatures: false` is the one addition: it tells the card to leave out the PANDA-only controls.
+    assert.deepEqual(Object.keys(snap.controllers[id]).filter((k) => k !== 'pandaFeatures').sort(), Object.keys(realSnap.controllers[id]).sort());
+    assert.equal(snap.controllers[id].pandaFeatures, false);
+    assert.equal(realSnap.controllers[id].pandaFeatures, undefined, 'a legacy controller says nothing, and so keeps every control');
     assert.equal(snap.controllers[id].enabled, false);
     assert.equal(snap.controllers[id].setpoint, realSnap.controllers[id].setpoint);
   }
@@ -324,16 +327,13 @@ test('features the controller does not have yet say so instead of crashing or pr
   const results = {
     abort: await stand.abort('x'),
     clearAbort: await stand.clearAbort(),
-    tare: await stand.tare({ kind: 'pressure' }),
-    tankTare: await stand.tareTankLevels({}),
+    tare: await stand.tare({ sensors: ['P1'] }),
     bangbang: await stand.bangbang.set('bb-1', { enabled: true }),
     seqStart: await stand.sequencer.start('seq-1'),
     seqStop: await stand.sequencer.stop('x'),
     panda: await stand.sequencer.sendToPanda('seq-1'),
     pressStart: await stand.pressStep.start({ target: 100 }),
     pressVent: await stand.pressStep.vent('op'),
-    gn2: await stand.gn2Press.set({ enabled: true }),
-    gox: await stand.goxPurge.set({ enable: true }),
   };
   for (const [name, r] of Object.entries(results)) {
     assert.equal(r.ok, false, name);
@@ -509,4 +509,490 @@ test('a recording written from node telemetry has the existing CSV format', asyn
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ------------------------------------------- phase 2: abort, bundle, blocks ----
+
+const FULL = ['valves', 'arm', 'abort', 'blocks', 'bundle'];
+
+/** A block the way the controller reports it in `blocks`. */
+function block(over = {}) {
+  return {
+    enabled: false, active: false, phase: 'off', valve: 'V1', value: 412.5, enabledAt: null, openedAt: null,
+    dwellLeftMs: 0, cycles: 0, fault: null, abortAbove: 1200, trip: null,
+    sensor: 'P1', setpoint: 400, deadband: 10, maxOpenMs: 500, minIntervalMs: 250, maxOpenSeconds: 30, overpressure: null,
+    ...over,
+  };
+}
+
+test('ABORT and clear are requests to the node, and the latch is the node\'s', async () => {
+  const { stand, link } = await make({}, FULL);
+  link.requests.length = 0;
+  link.handler = (op) => ({
+    re: 1, ok: true,
+    state: frame({ ev: 'state', abort: op === 'abort' ? { active: true, reason: 'Escape' } : { active: false, reason: null } }),
+  });
+  assert.deepEqual(await stand.abort('Escape'), { ok: true });
+  assert.deepEqual(link.requests.map((r) => [r.op, r.args.reason]), [['abort', 'Escape']]);
+  assert.equal(stand.snapshot().abort.active, true);
+  assert.equal(stand.snapshot().abort.reason, 'Escape');
+  assert.match((await stand.setArmed(true)).error, /ABORT/);
+
+  assert.deepEqual(await stand.clearAbort('op'), { ok: true });
+  assert.equal(stand.snapshot().abort.active, false);
+  assert.match((await stand.clearAbort('op')).error, /No active abort/);
+});
+
+test('an ABORT that cannot be delivered says so rather than pretending', async () => {
+  const { stand, link } = await make({}, FULL);
+  link.down();
+  const res = await stand.abort('x');
+  assert.equal(res.ok, false);
+  assert.match(res.error, /not delivered.*not connected/);
+});
+
+test('one node aborting is relayed to the others', async () => {
+  const config = makeConfig({
+    valves: [{ id: 'G1', name: 'g', safeState: 'closed' }, { id: 'X1', name: 'x', safeState: 'closed' }],
+    sensors: [], bangbang: [],
+  });
+  const gse = new FakeLink('gse', FULL);
+  const veh = new FakeLink('vehicle', FULL);
+  const stand = new RemoteStandController(fakeStore(config), [
+    { id: 'gse', host: 'a', port: 1, link: gse, valves: ['G1'] },
+    { id: 'vehicle', host: 'b', port: 2, link: veh, valves: ['X1'] },
+  ], os.tmpdir(), { station: 'lap' });
+  await stand.start();
+  stand.clock.stop();
+  veh.requests.length = 0;
+  gse.emit('state', frame({ ev: 'state', valves: {}, readings: {}, abort: { active: true, reason: 'PT over' } }));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(veh.requests.map((r) => r.op), ['abort']);
+  assert.match(veh.requests[0].args.reason, /node gse: PT over/);
+});
+
+test('the configuration is pushed to a disarmed node and the sync state follows the hash', async () => {
+  const { stand, link } = await make({}, FULL);
+  const sent = link.requests.find((r) => r.op === 'bundle.activate');
+  assert.ok(sent, 'no bundle.activate was sent on connect');
+  const bundle = JSON.parse(sent.args.text);
+  assert.deepEqual(bundle.stand.valves.map((v) => v.id), ['V1', 'V2']);
+  assert.deepEqual(bundle.stand.sensors, ['P1', 'P2']);
+  assert.equal(bundle.stand.bangbang[0].id, 'bb-1');
+  assert.equal(bundle.stand.autosequences, undefined, 'only what the controller acts on belongs in the bundle');
+  assert.equal(stand.snapshot().driver.devices[0].sync, 'in-sync');
+
+  // The controller reports a different hash: the screen must say so.
+  link.emit('telemetry', frame({ seq: 2, bundleHash: 'someone-elses' , armed: true }));
+  assert.equal(stand.snapshot().driver.devices[0].sync, 'differs');
+});
+
+test('a configuration is never pushed to an armed node, and goes when it disarms', async () => {
+  const config = makeConfig();
+  const link = new FakeLink('gse', FULL);
+  link.up = function up() {
+    this.ready = true;
+    this.hello = { controller: 'fake', node: this.id, caps: this.caps, armed: true, bundleHash: 'old' };
+    this.emit('ready', this.hello);
+  };
+  const stand = new RemoteStandController(fakeStore(config), [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(), { station: 'lap' });
+  await stand.start();
+  stand.clock.stop();
+  assert.equal(link.requests.filter((r) => r.op === 'bundle.activate').length, 0);
+  assert.equal(stand.snapshot().driver.devices[0].sync, 'differs');
+  assert.ok(stand.events.some((e) => /different configuration and is ARMED/.test(e.message)));
+
+  link.emit('telemetry', frame({ armed: false, bundleHash: 'old' }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(link.requests.filter((r) => r.op === 'bundle.activate').length, 1);
+});
+
+test('a refused configuration is logged once and not re-sent in a loop', async () => {
+  const config = makeConfig();
+  const link = new FakeLink('gse', FULL);
+  link.handler = (op) => (op === 'bundle.activate' ? { re: 1, ok: false, error: 'bad regulator' } : { re: 1, ok: true });
+  const stand = new RemoteStandController(fakeStore(config), [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(), { station: 'lap' });
+  await stand.start();
+  stand.clock.stop();
+  await new Promise((r) => setImmediate(r));
+  for (let i = 2; i < 6; i++) link.emit('telemetry', frame({ seq: i, bundleHash: null }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(link.requests.filter((r) => r.op === 'bundle.activate').length, 1);
+  assert.equal(stand.events.filter((e) => /refused the configuration: bad regulator/.test(e.message)).length, 1);
+});
+
+test('the bang-bang card is fed from the controller\'s block, and its valve is drawn as owned', async () => {
+  const { stand, link } = await make({}, FULL);
+  link.emit('telemetry', frame({
+    seq: 2,
+    valves: { V1: { state: 'open', owner: 'block:bb-1', at: 495, src: 'block:bb-1' }, V2: { state: 'open', owner: null, at: 490, src: 'init' } },
+    blocks: { 'bb-1': block({ enabled: true, active: true, phase: 'filling', enabledAt: 494, cycles: 3 }) },
+  }));
+  const snap = stand.snapshot();
+  const c = snap.controllers['bb-1'];
+  assert.equal(c.enabled, true);
+  assert.equal(c.liveSince, 1_699_999_994_000);
+  assert.equal(c.board.state, 'SUS');
+  assert.equal(c.board.pressure, 412.5);
+  assert.equal(c.board.stale, false);
+  assert.equal(c.awaiting, null);
+  assert.equal(c.output, true);
+  assert.equal(c.cycles, 3);
+  assert.equal(c.abortAbove, 1200);
+  assert.equal(snap.valves.V1.bb, 'bb-1');
+  assert.equal(snap.valves.V1.bbSince, 1_699_999_994_000);
+  assert.equal(stand.bangbang.isLive('bb-1'), true);
+  assert.equal(stand.bangbang.ownedValves().get('V1').id, 'bb-1');
+});
+
+test('bang-bang settings go to the node as block.set; PANDA-only controls and abortAbove do not', async () => {
+  const { stand, link } = await make({}, FULL);
+  link.requests.length = 0;
+  assert.equal((await stand.bangbang.set('bb-1', { id: 'bb-1', enabled: true, setpoint: 450, ventTrigger: 900 }, 'op')).ok, true);
+  assert.deepEqual(link.requests.map((r) => [r.op, r.args]), [['block.set', { id: 'bb-1', enabled: true, setpoint: 450 }]]);
+  assert.match(link.requests[0].opts.src, /^op@/);
+
+  link.requests.length = 0;
+  assert.match((await stand.bangbang.set('bb-1', { abortAbove: 9000 })).error, /stand config/);
+  assert.match((await stand.bangbang.set('bb-1', { vent: true })).error, /not available/);
+  assert.match((await stand.bangbang.set('bb-1', { predictive: true })).error, /not available/);
+  assert.match((await stand.bangbang.set('nope', { enabled: true })).error, /Unknown controller/);
+  assert.equal(link.requests.length, 0);
+
+  link.handler = () => ({ re: 1, ok: false, error: 'bb-1 requires the stand to be ARMED' });
+  assert.match((await stand.bangbang.set('bb-1', { enabled: true })).error, /ARMED/);
+});
+
+test('the GN2 press loop is the gn2Press block', async () => {
+  const gn2Press = { name: 'GN2 COPV', valve: 'V1', isolationValve: 'V2', sensor: 'P2', setpoint: 500, deadband: 25, overpressure: 4600 };
+  const { stand, link } = await make({ gn2Press }, FULL);
+  assert.equal(stand.snapshot().gn2Press.available, false, 'no block reported yet');
+  link.emit('telemetry', frame({
+    seq: 2,
+    blocks: { gn2Press: block({ enabled: true, sensor: 'P2', setpoint: 500, deadband: 25, overpressure: 4600, enabledAt: 499, trip: { at: 498, value: 4700, sensor: 'P2', limit: 4600 } }) },
+  }));
+  const g = stand.snapshot().gn2Press;
+  assert.equal(g.available, true);
+  assert.equal(g.enabled, true);
+  assert.equal(g.sensor, 'P2');
+  assert.equal(g.overpressure, 4600);
+  assert.equal(g.isolationValve, 'V2');
+  assert.equal(g.trip.at, 1_699_999_998_000);
+
+  link.requests.length = 0;
+  await stand.gn2Press.set({ sensor: 'P1', setpoint: 600, junk: 1 }, 'op');
+  assert.deepEqual(link.requests[0].args, { id: 'gn2Press', sensor: 'P1', setpoint: 600 });
+  const bundle = JSON.parse(stand.bundleFor(stand.nodes[0]).text);
+  assert.equal(bundle.stand.gn2Press.valve, 'V1');
+});
+
+// ------------------------------------------------- phase 2: tare, feedback, GOX purge, black box ----
+
+const PHASE2 = [...FULL, 'tare', 'feedback', 'blackbox'];
+
+test('tare resolves ids on GC, asks the owning node, and reports what the controller zeroed', async () => {
+  const { stand, link } = await make({}, PHASE2);
+  link.emit('state', frame({ tare: { P1: 0, P2: 0 } }));
+  link.requests.length = 0;
+  link.handler = () => ({ re: 1, ok: true, tared: ['P1'], skipped: ['P2'], state: frame({ ev: 'state', tare: { P1: 3.2, P2: 0 } }) });
+  const res = await stand.tare({ sensors: ['P1', 'P2'] }, 'op');
+  assert.deepEqual([res.ok, res.tared, res.unsupported, res.skipped], [true, ['P1'], ['P2'], ['P2']]);
+  assert.deepEqual(link.requests.map((r) => [r.op, r.args]), [['tare', { sensors: ['P1', 'P2'] }]]);
+  assert.match(link.requests[0].opts.src, /^op@/);
+  // The new offset comes from the node's frame; the controller wrote the log line, GC adds none.
+  assert.equal(stand.snapshot().sensors.P1.tare, 3.2);
+  assert.equal(stand.events.some((e) => /TARE/.test(e.message)), false);
+
+  link.requests.length = 0;
+  await stand.tare({ sensors: ['P1'], clear: true }, 'op');
+  assert.deepEqual(link.requests[0].args, { sensors: ['P1'], clear: true });
+});
+
+test('tare by kind covers only sensors a node can zero; unknown ones and an empty request are refused before any request', async () => {
+  const config = makeConfig();
+  config.sensors[0].kind = 'pressure';
+  config.sensors[1].kind = 'pressure';
+  const { stand, link } = await make(config, PHASE2);
+  link.emit('state', frame({ tare: { P1: 0 } }));        // P2 is not zeroable
+  link.requests.length = 0;
+  link.handler = () => ({ re: 1, ok: true, tared: ['P1'], skipped: [] });
+  assert.equal((await stand.tare({ kind: 'pressure' })).ok, true);
+  assert.deepEqual(link.requests[0].args.sensors, ['P1']);
+
+  link.requests.length = 0;
+  assert.match((await stand.tare({ kind: 'temperature' })).error, /No tareable temperature sensors/);
+  assert.match((await stand.tare({ sensors: ['P1', 'ZZ'] })).error, /Unknown sensor\(s\): ZZ/);
+  assert.match((await stand.tare({})).error, /Specify sensors\[\] or kind/);
+  assert.equal(link.requests.length, 0);
+});
+
+test('tare is refused for a node without the capability, or one that is down; a refusal from the controller passes through', async () => {
+  const noTare = await make({}, FULL);
+  noTare.link.requests.length = 0;
+  assert.match((await noTare.stand.tare({ sensors: ['P1'] })).error, /not available/);
+  assert.equal(noTare.link.requests.length, 0);
+
+  const { stand, link } = await make({}, PHASE2);
+  link.handler = () => ({ re: 1, ok: false, error: 'P1 is under active regulator control - turn the regulator off before taring it' });
+  assert.match((await stand.tare({ sensors: ['P1'] })).error, /under active regulator control/);
+  link.down();
+  assert.match((await stand.tare({ sensors: ['P1'] })).error, /not connected/);
+});
+
+test('tare with two nodes sends each its own sensors, and says which node failed', async () => {
+  const config = makeConfig({
+    valves: [{ id: 'G1', name: 'g', safeState: 'closed' }, { id: 'X1', name: 'x', safeState: 'closed' }],
+    sensors: [{ id: 'GP', name: 'g' }, { id: 'XP', name: 'x' }], bangbang: [],
+  });
+  const gse = new FakeLink('gse', PHASE2);
+  const veh = new FakeLink('vehicle', PHASE2);
+  const stand = new RemoteStandController(fakeStore(config), [
+    { id: 'gse', host: 'a', port: 1, link: gse, valves: ['G1'], sensors: ['GP'] },
+    { id: 'vehicle', host: 'b', port: 2, link: veh, valves: ['X1'], sensors: ['XP'] },
+  ], os.tmpdir(), { station: 'lap' });
+  await stand.start();
+  stand.clock.stop();
+  gse.requests.length = 0; veh.requests.length = 0;
+  gse.handler = () => ({ re: 1, ok: true, tared: ['GP'], skipped: [] });
+  veh.handler = () => ({ re: 1, ok: false, error: 'nothing was tared' });
+  const res = await stand.tare({ sensors: ['GP', 'XP'] });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /vehicle: nothing was tared.*already zeroed: GP/);
+  assert.deepEqual(gse.requests[0].args.sensors, ['GP']);
+  assert.deepEqual(veh.requests[0].args.sensors, ['XP']);
+});
+
+test('a tare field is in the snapshot only for channels the node can zero, and goes with the node', async () => {
+  const { stand, link } = await make({}, PHASE2);
+  link.emit('telemetry', frame({ tare: { P1: 1.23456 } }));
+  const snap = stand.snapshot();
+  assert.equal(snap.sensors.P1.tare, 1.2346);
+  assert.equal('tare' in snap.sensors.P2, false);
+  link.down();
+  assert.equal('tare' in stand.snapshot().sensors.P1, false);
+});
+
+test('tank level tares reuse the legacy arithmetic: head across the pair, kept on GC, pruned with the config', async () => {
+  const config = makeConfig({
+    pid: { components: [{ id: 'TK-1', type: 'tank', level: { bottomSensor: 'P1', topSensor: 'P2' } }] },
+  });
+  const link = new FakeLink('gse', PHASE2);
+  const store = fakeStore(config);
+  const stand = new RemoteStandController(store, [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(), { station: 'lap' });
+  await stand.start();
+  stand.clock.stop();
+  link.emit('telemetry', frame({ readings: { P1: 15.5, P2: 5 } }));
+
+  const res = await stand.tareTankLevels({}, 'op');
+  assert.deepEqual([res.ok, res.tared], [true, ['TK-1']]);
+  assert.deepEqual(stand.snapshot().tankLevelTares, { 'TK-1': 10.5 });
+  assert.ok(stand.events.some((e) => /TANK LEVEL TARE/.test(e.message)));
+  assert.equal((await stand.tareTankLevels({ tanks: ['nope'] })).ok, false);
+
+  await stand.tareTankLevels({ clear: true });
+  assert.deepEqual(stand.snapshot().tankLevelTares, {});
+
+  await stand.tareTankLevels({});
+  config.pid = { components: [] };
+  store.emit('reload', config, ['pid']);
+  assert.deepEqual(stand.snapshot().tankLevelTares, {}, 'a tank the config no longer levels loses its tare');
+  assert.match((await stand.tareTankLevels({})).error, /No tanks are configured for level/);
+});
+
+test('a valve coil current becomes dc in the shape the pages read, with the controller fault', async () => {
+  const { stand, link } = await make({}, PHASE2);
+  link.emit('telemetry', frame({
+    valves: {
+      V1: { state: 'open', owner: null, at: 499, src: 'op', amps: 0.02, energized: false, fault: 'commanded ENERGIZED, measured 0.02 A' },
+      V2: { state: 'open', owner: null, at: 490, src: 'init', amps: 0.5, energized: true, fault: null },
+    },
+  }));
+  const v = stand.snapshot().valves;
+  assert.deepEqual(v.V1.dc, { id: 'DC1', amps: 0.02, energized: false, fault: 'commanded ENERGIZED, measured 0.02 A' });
+  assert.deepEqual(v.V2.dc, { id: 'DC2', amps: 0.5, energized: true });
+
+  // A node that does not measure current sends no amps: no dc, so the pages draw no indicator.
+  link.emit('telemetry', frame({ seq: 9 }));
+  assert.equal('dc' in stand.snapshot().valves.V1, false);
+  // And the readings go with the link.
+  link.emit('telemetry', frame({ seq: 10, valves: { V1: { state: 'open', owner: null, at: 499, src: 'op', amps: 0.5, energized: true } } }));
+  assert.equal('dc' in stand.snapshot().valves.V1, true);
+  link.down();
+  assert.equal('dc' in stand.snapshot().valves.V1, false);
+});
+
+test('the feedback policy of the stand goes into the bundle, and only when there is one', async () => {
+  const none = await make({}, PHASE2);
+  assert.equal(JSON.parse(none.stand.bundleFor(none.stand.nodes[0]).text).stand.feedback, undefined);
+  const { stand } = await make({ feedback: { thresholdA: 0.2, settleMs: 300, trip: true, junk: 1 } }, PHASE2);
+  const bundle = JSON.parse(stand.bundleFor(stand.nodes[0]).text);
+  assert.deepEqual(bundle.stand.feedback, { thresholdA: 0.2, settleMs: 300, trip: true });
+});
+
+const goxConfig = () => ({
+  valves: [...makeConfig().valves, { id: 'SV-GOX-PURGE', name: 'GOX purge', safeState: 'closed', channel: 6 }],
+  sensors: [...makeConfig().sensors, { id: 'TC3', name: 'Dragon', units: 'F', decimals: 1 }],
+});
+
+function goxBlock(over = {}) {
+  return {
+    kind: 'goxPurge', enabled: false, active: false, phase: 'off', valve: 'SV-GOX-PURGE', sensor: 'TC3', value: -250,
+    enabledAt: null, openedAt: null, closedAt: null, dwellLeftMs: 0, settings: null, lastOff: null, fault: null, ...over,
+  };
+}
+
+test('the purge loop goes into the bundle only on a node that owns both its valve and its thermocouple', async () => {
+  const { stand } = await make(goxConfig(), PHASE2);
+  assert.deepEqual(JSON.parse(stand.bundleFor(stand.nodes[0]).text).stand.goxPurge, { valve: 'SV-GOX-PURGE', sensor: 'TC3' });
+  const without = await make({}, PHASE2);
+  assert.equal(JSON.parse(without.stand.bundleFor(without.stand.nodes[0]).text).stand.goxPurge, undefined);
+
+  const gse = new FakeLink('gse', PHASE2);
+  const veh = new FakeLink('vehicle', PHASE2);
+  const split = new RemoteStandController(fakeStore({ ...makeConfig(), ...goxConfig(), bangbang: [] }), [
+    { id: 'gse', host: 'a', port: 1, link: gse, valves: ['V1', 'V2', 'SV-GOX-PURGE'], sensors: ['P1', 'P2'] },
+    { id: 'vehicle', host: 'b', port: 2, link: veh, sensors: ['TC3'] },
+  ], os.tmpdir());
+  assert.equal(JSON.parse(split.bundleFor(split.nodes[0]).text).stand.goxPurge, undefined, 'valve and sensor on different nodes');
+  assert.equal(JSON.parse(split.bundleFor(split.nodes[1]).text).stand.goxPurge, undefined);
+});
+
+test('GOX purge: the legacy body becomes block.set, and the snapshot has the legacy shape on the GC clock', async () => {
+  const { stand, link } = await make(goxConfig(), PHASE2);
+  assert.equal(stand.snapshot().goxPurge.available, false, 'no block reported yet');
+  assert.match((await stand.goxPurge.set({ enable: true })).error, /no SV-GOX-PURGE/);
+
+  link.emit('telemetry', frame({
+    seq: 2,
+    blocks: {
+      goxPurge: goxBlock({
+        enabled: true, active: true, phase: 'purging', enabledAt: 498, openedAt: 499, closedAt: 495,
+        settings: { openAt: -200, closeAt: -280, maxOpenMs: 4000, dwellMs: 2000 },
+        lastOff: { reason: 'stand disarmed', at: 400, src: 'disarm' },
+      }),
+    },
+  }));
+  const g = stand.snapshot().goxPurge;
+  assert.deepEqual(Object.keys(g).sort(),
+    ['available', 'closedAt', 'enabled', 'enabledAt', 'limits', 'lastOff', 'openedAt', 'sensor', 'settings', 'valve'].sort());
+  assert.deepEqual([g.available, g.valve, g.sensor, g.enabled], [true, 'SV-GOX-PURGE', 'TC3', true]);
+  assert.equal(g.enabledAt, 1_699_999_998_000);          // frame.time is 1700000000, t 500
+  assert.equal(g.openedAt, 1_699_999_999_000);
+  assert.equal(g.closedAt, 1_699_999_995_000);
+  assert.deepEqual(g.settings, { openAt: -200, closeAt: -280, maxOpenMs: 4000, dwellMs: 2000 });
+  assert.deepEqual(g.lastOff, { reason: 'stand disarmed', at: 1_699_999_900_000, source: 'disarm' });
+  assert.deepEqual(g.limits, { maxOpenMs: 60000, dwellMs: 60000 });
+
+  link.requests.length = 0;
+  assert.equal((await stand.goxPurge.set({ enable: true, openAt: '-200', closeAt: -280, maxOpenMs: 4000, dwellMs: 2000, junk: 1 }, 'op')).ok, true);
+  assert.deepEqual(link.requests.map((r) => [r.op, r.args]),
+    [['block.set', { id: 'goxPurge', enabled: true, openAt: -200, closeAt: -280, maxOpenMs: 4000, dwellMs: 2000 }]]);
+  link.requests.length = 0;
+  await stand.goxPurge.set({ enable: false }, 'op');
+  assert.deepEqual(link.requests[0].args, { id: 'goxPurge', enabled: false });
+  link.requests.length = 0;
+  await stand.goxPurge.set({ maxOpenMs: 3000 }, 'op');
+  assert.deepEqual(link.requests[0].args, { id: 'goxPurge', maxOpenMs: 3000 });
+  link.requests.length = 0;
+  assert.deepEqual(await stand.goxPurge.set({}, 'op'), { ok: true });
+  assert.equal(link.requests.length, 0);
+
+  // Off: the legacy snapshot reports no enable time and no close time.
+  link.emit('telemetry', frame({ seq: 3, blocks: { goxPurge: goxBlock({ settings: { openAt: -200, closeAt: -280, maxOpenMs: 4000, dwellMs: 2000 }, closedAt: 495 }) } }));
+  const off = stand.snapshot().goxPurge;
+  assert.deepEqual([off.enabled, off.enabledAt, off.closedAt, off.openedAt], [false, 0, null, null]);
+});
+
+test('GOX purge refusals from the controller reach the card unchanged, and a node without blocks says so', async () => {
+  const { stand, link } = await make(goxConfig(), PHASE2);
+  link.emit('telemetry', frame({ seq: 2, blocks: { goxPurge: goxBlock() } }));
+  link.handler = () => ({ re: 1, ok: false, error: 'GOX purge requires the stand to be ARMED' });
+  assert.match((await stand.goxPurge.set({ enable: true })).error, /ARMED/);
+
+  const noBlocks = await make(goxConfig(), ['valves', 'arm', 'bundle']);
+  noBlocks.link.emit('telemetry', frame({ seq: 2, blocks: { goxPurge: goxBlock() } }));
+  assert.match((await noBlocks.stand.goxPurge.set({ enable: true })).error, /not available/);
+});
+
+test('the black-box list is per node, names a node that is down, and skips one without the capability', async () => {
+  const config = makeConfig({
+    valves: [{ id: 'G1', name: 'g', safeState: 'closed' }, { id: 'X1', name: 'x', safeState: 'closed' }],
+    sensors: [], bangbang: [],
+  });
+  const gse = new FakeLink('gse', PHASE2);
+  const veh = new FakeLink('vehicle', PHASE2);
+  const plain = new FakeLink('plain', FULL);
+  const stand = new RemoteStandController(fakeStore(config), [
+    { id: 'gse', host: 'a', port: 1, link: gse, valves: ['G1'] },
+    { id: 'vehicle', host: 'b', port: 2, link: veh, valves: ['X1'] },
+    { id: 'plain', host: 'c', port: 3, link: plain },
+  ], os.tmpdir());
+  await stand.start();
+  stand.clock.stop();
+  gse.handler = () => ({ re: 1, ok: true, files: [{ name: 'bb_20260101_101010.csv', bytes: 42, mtime: 1.5e9, open: false }] });
+  veh.down('cable out');
+  const res = await stand.listLogs();
+  assert.deepEqual(res.nodes.map((n) => n.node), ['gse', 'vehicle']);
+  assert.equal(res.nodes[0].files[0].name, 'bb_20260101_101010.csv');
+  assert.deepEqual([res.nodes[1].files, res.nodes[1].error], [[], 'not connected']);
+});
+
+test('a black-box file streams in chunks as the exact bytes, and a bad name or node never reaches the controller', async () => {
+  const { stand, link } = await make({}, PHASE2);
+  const bytes = Buffer.from([...'t,time\n'].map((c) => c.charCodeAt(0)).concat([0xe9, 0x0a, 0x31]));   // a non-ASCII byte in the middle
+  link.requests.length = 0;
+  link.handler = (op, args) => {
+    assert.equal(op, 'log.fetch');
+    const part = bytes.subarray(args.offset, args.offset + 4);
+    return { re: 1, ok: true, data: part.toString('latin1'), offset: args.offset, bytes: bytes.length, eof: args.offset + part.length >= bytes.length };
+  };
+  const got = [];
+  for await (const c of stand.streamLog('gse', 'bb_20260101_101010.csv')) got.push(c);
+  assert.ok(got.length >= 3, 'fetched in more than one chunk');
+  assert.deepEqual(Buffer.concat(got), bytes);
+  assert.deepEqual(link.requests.map((r) => r.args.offset), [0, 4, 8]);
+
+  link.requests.length = 0;
+  for (const [node, name] of [['gse', '../stand.json'], ['gse', 'bb_x.csv/../../x'], ['gse', 'bb_.csv'], ['gse', 'other.csv'], ['nope', 'bb_20260101_101010.csv']]) {
+    await assert.rejects(stand.streamLog(node, name).next(), (e) => e.status === 404, `${node}/${name}`);
+  }
+  assert.equal(link.requests.length, 0);
+
+  link.handler = () => ({ re: 1, ok: false, error: '[Errno 2] No such file or directory: bb_20260101_101011.csv' });
+  await assert.rejects(stand.streamLog('gse', 'bb_20260101_101011.csv').next(), (e) => e.status === 404);
+  link.down();
+  await assert.rejects(stand.streamLog('gse', 'bb_20260101_101010.csv').next(), (e) => e.status === 503);
+});
+
+test('validLogName accepts what the controller writes and nothing path-like', () => {
+  assert.equal(validLogName('bb_20260101_101010.csv'), true);
+  for (const bad of ['', 'bb_.csv', 'bb_a/b.csv', 'bb_a\\b.csv', '..', 'bb_..csv', 'bb_a.b.csv', 'x_20260101.csv', 'bb_20260101_101010.csv.exe', null, 7]) {
+    assert.equal(validLogName(bad), false, String(bad));
+  }
+});
+
+test('the device entry reports sync for the header chip, and the bang-bang cards are told they have no PANDA controls', async () => {
+  const { stand, link } = await make({}, FULL);
+  assert.equal(stand.snapshot().driver.devices[0].sync, 'in-sync');
+  link.emit('telemetry', frame({ seq: 2, bundleHash: 'other' }));
+  assert.equal(stand.snapshot().driver.devices[0].sync, 'differs');
+  assert.equal(stand.snapshot().nodes[0].sync, 'differs');
+  // Without a block frame (no configuration yet) the inert controller says the same.
+  assert.equal(stand.snapshot().controllers['bb-1'].pandaFeatures, false);
+  link.emit('telemetry', frame({ seq: 3, blocks: { 'bb-1': block({}) } }));
+  assert.equal(stand.snapshot().controllers['bb-1'].pandaFeatures, false);
+});
+
+test('a coil-current drill is a sim.feedback request, and needs a node with the plant backend', async () => {
+  const { stand, link } = await make({}, [...PHASE2, 'sim']);
+  link.requests.length = 0;
+  link.handler = () => ({ re: 1, ok: true, valve: 'V1', amps: 0 });
+  assert.equal((await stand.simCommand({ id: 'V1', amps: 0 }, 'op')).ok, true);
+  assert.deepEqual(link.requests.map((r) => [r.op, r.args]), [['sim.feedback', { valve: 'V1', amps: 0 }]]);
+  await stand.simCommand({ id: 'V1', amps: null }, 'op');
+  assert.deepEqual(link.requests[1].args, { valve: 'V1', amps: null });
+  assert.ok(stand.events.some((e) => /coil current released/.test(e.message)));
+
+  const noSim = await make({}, PHASE2);
+  assert.match((await noSim.stand.simCommand({ id: 'V1', amps: 0 })).error, /no simulator controls/);
 });

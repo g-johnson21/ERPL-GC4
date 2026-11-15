@@ -921,9 +921,11 @@ function updateCoil(valve, state, owner = null) {
   // claims a fault.
   if (owner) {
     const known = dc && typeof dc.energized === 'boolean';
-    dot.dataset.coil = known ? (dc.energized ? 'on' : 'off') : 'unknown';
+    // A fault the controller found is the one claim worth making while pulsing.
+    dot.dataset.coil = known ? (dc.fault ? 'fault' : dc.energized ? 'on' : 'off') : 'unknown';
     dot.firstChild.textContent = known
-      ? `${dc.id}: coil ${dc.energized ? 'ENERGIZED' : 'de-energized'} · ${fmtCurrent(dc.amps)}\npulsed by ${owner.name}`
+      ? `${dc.id}: coil ${dc.energized ? 'ENERGIZED' : 'de-energized'} · ${fmtCurrent(dc.amps)}\npulsed by ${owner.name}` +
+        (dc.fault ? `\n*** FEEDBACK FAULT — ${dc.fault} ***` : '')
       : '';
     return;
   }
@@ -942,7 +944,8 @@ function updateCoil(valve, state, owner = null) {
   dot.firstChild.textContent =
     `${dc.id}: coil ${dc.energized ? 'ENERGIZED' : 'de-energized'} · ${fmtCurrent(dc.amps)}\n` +
     `commanded ${state.toUpperCase()}, expects ${shouldEnergize ? 'energized' : 'de-energized'}` +
-    (agrees ? '' : '\n*** MISMATCH — the coil is not doing what it was told ***');
+    (agrees ? '' : '\n*** MISMATCH — the coil is not doing what it was told ***') +
+    (dc.fault ? `\nFEEDBACK FAULT — ${dc.fault}` : '');
 }
 
 function updateInstruments() {

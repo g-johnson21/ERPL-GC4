@@ -1509,6 +1509,15 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 }
 .file-row a:hover { color: var(--accent); text-decoration: underline; }
 .file-row .fsize { color: var(--text-faint); font-family: var(--mono); font-size: var(--fs-xs); flex: none; }
+/* A second group in the same list: the controller's own recording. */
+.file-group {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
 
 /* ---------------------------------------------------------------- log */
 
@@ -3231,6 +3240,7 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 /* On a live loop's side (indicateValves): yellow card, real state still shown. */
 .valve-btn[data-bb-side="true"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
 .vt-bbside { color: var(--warn); }
+.vt-fault { color: var(--danger); font-weight: 600; }
 
 /* ------------------------------------------------- channel editor ------ */
 

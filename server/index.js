@@ -30,6 +30,7 @@ import { TapHub } from './tools/tap-hub.js';
 import { createDriver, driverNames } from './hal/index.js';
 import { StandController } from './state.js';
 import { createCrioStand } from './crio/launch.js';
+import { validLogName } from './crio/remote-stand.js';
 import { createSpectatorServer } from './spectator.js';
 import { createAccessGate, safeNext, validPin, LOGIN_PAGE } from './auth.js';
 
@@ -448,6 +449,40 @@ async function handleApi(req, res, pathname, url) {
       'Content-Disposition': `attachment; filename="${path.basename(file)}"`,
     });
     return fs.createReadStream(file).pipe(res);
+  }
+
+  // The controller's own recording (cRIO drivers): listed per node, and
+  // streamed from the node a chunk at a time. Read-only, and on this port only:
+  // the spectator listener has no route to it.
+  if (route === 'GET /api/crio/logs') {
+    return sendJson(res, 200, stand.listLogs ? await stand.listLogs() : { nodes: [] });
+  }
+  if (method === 'GET' && pathname.startsWith('/api/crio/logs/download/')) {
+    const [node, name, ...extra] = pathname.slice('/api/crio/logs/download/'.length).split('/');
+    if (!stand.streamLog || !node || !validLogName(name) || extra.length) {
+      return sendJson(res, 404, { ok: false, error: 'File not found' });
+    }
+    const chunks = stand.streamLog(node, name);
+    let first;
+    try { first = await chunks.next(); }
+    catch (err) { return sendJson(res, err.status || 502, { ok: false, error: err.message }); }
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${name}"`,
+    });
+    let closed = false;
+    res.on('close', () => { closed = true; });
+    try {
+      for (let c = first; !c.done && !closed; c = await chunks.next()) {
+        if (!res.write(c.value)) await new Promise((resolve) => { res.once('drain', resolve); res.once('close', resolve); });
+      }
+    } catch (err) {
+      // Headers are out: all that can be said is to cut the transfer short,
+      // so the browser shows a failed download rather than a short good file.
+      console.error(`[crio] log download of ${node}/${name} failed: ${err.message}`);
+      return res.destroy();
+    }
+    return res.end();
   }
 
   // --- mutating ---

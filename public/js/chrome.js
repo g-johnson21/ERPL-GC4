@@ -404,7 +404,12 @@ function linkChip(dev, snapshot) {
   const scanText = scan
     ? `${fmtHz(scan.hz)}${Number.isFinite(scan.jitterMs) ? ` ±${scan.jitterMs.toFixed(1)} ms` : ''}`
     : null;
-  const extra = [scanText ?? (rate !== null ? fmtHz(rate) : null), liveAge].filter(Boolean);
+  // A controller node also says whether it is running the configuration on
+  // this screen. Said on the chip only when it is NOT (and then in the chip's
+  // warn colour): in sync is the normal case and goes in the tooltip.
+  const differs = dev.connected && dev.sync === 'differs';
+  if (differs && kind === 'ok') node.classList.replace('ok', 'warn');
+  const extra = [scanText ?? (rate !== null ? fmtHz(rate) : null), liveAge, differs ? 'CONFIG DIFFERS' : null].filter(Boolean);
   if (extra.length) node.append(el('span.chip-rate', { text: extra.join(' · ') }));
 
   node.title = [
@@ -413,10 +418,20 @@ function linkChip(dev, snapshot) {
     age !== null ? `last data ${fmtAge(age)} ago`
       : wait !== null ? `no data yet — waiting ${fmtAge(wait)} since acquisition started`
       : 'no data received since startup',
+    ...syncTitle(dev),
     ...scanTitle(scan),
     ...rateTitle(dev, rate),
   ].join('\n');
   return node;
+}
+
+/** The configuration line of a controller node's chip tooltip. */
+function syncTitle(dev) {
+  if (!dev.connected || !dev.sync) return [];
+  return dev.sync === 'in-sync'
+    ? ['configuration: in sync with this screen']
+    : ['configuration: DIFFERS from this screen. The controller keeps running its own until it is',
+       'disarmed and out of ABORT, then takes this one.'];
 }
 
 /** The scan-timing lines of a controller node's chip tooltip. */
@@ -631,8 +646,18 @@ async function refreshFileList() {
   let files = [];
   try { files = await bus.listRecordings(); } catch { /* server may be down */ }
 
+  // The controller's own recording, on a stand whose node keeps one. Asked
+  // only when a node says it has a black box, and never from a spectator
+  // page, whose server has no such route.
+  let boxes = [];
+  const hasBlackBox = (bus.state?.driver?.devices || []).some((d) => d.caps?.includes('blackbox'));
+  if (hasBlackBox && !bus.spectator) {
+    try { boxes = (await fetch('/api/crio/logs').then((r) => r.json())).nodes || []; } catch { /* listed as empty */ }
+  }
+  const boxRows = boxes.flatMap((n) => (n.files || []).map((f) => ({ ...f, node: n.node })));
+
   clear(host);
-  if (!files.length) {
+  if (!files.length && !boxes.length) {
     host.append(el('div.empty-note', { text: 'No recordings yet' }));
     return;
   }
@@ -646,6 +671,29 @@ async function refreshFileList() {
       }),
       el('span.fsize', { text: fmtBytes(f.size) })
     ));
+  }
+  if (boxes.length) {
+    host.append(el('div.file-group', {
+      text: 'Controller black box',
+      title: 'Every scan, recorded on the controller while it was armed. Independent of the link.',
+    }));
+    for (const n of boxes) {
+      if (n.error) host.append(el('div.file-row', {}, el('span.fsize', { text: `${n.node}: ${n.error}` })));
+    }
+    for (const f of boxRows.slice(0, 20)) {
+      host.append(el('div.file-row', {},
+        el('a', {
+          href: `/api/crio/logs/download/${encodeURIComponent(f.node)}/${encodeURIComponent(f.name)}`,
+          text: f.name,
+          title: `${f.node}: ${f.name}\n${new Date(f.mtime * 1000).toLocaleString()}${f.open ? '\nstill being written' : ''}`,
+          download: '',
+        }),
+        el('span.fsize', { text: f.open ? `${fmtBytes(f.bytes)} …` : fmtBytes(f.bytes) })
+      ));
+    }
+    if (!boxRows.length && !boxes.some((n) => n.error)) {
+      host.append(el('div.file-row', {}, el('span.fsize', { text: 'none yet' })));
+    }
   }
 }
 
@@ -969,7 +1017,7 @@ const LIMIT_FIELDS = [
   },
   {
     key: 'ventTrigger', label: 'Auto-vent at', units: '', min: 0, max: 100000, step: 5,
-    nullable: true,
+    nullable: true, pandaOnly: true,
     title: 'BOARD — sent as the V command\'s trigger.\n'
          + 'Pressure at which the board enters AUTO-VENT and opens its vent solenoid.\n'
          + 'Only acts when auto-vent is armed. Empty = no vent config pushed.',
@@ -1058,7 +1106,7 @@ function controllerCard(c) {
       }),
       el('div.bb-config-tools', {},
         // This tare zeros the board's own transducer, which the regulator uses.
-        el('button.tare-chip#bb-tare-' + c.id, {
+        el('button.tare-chip.panda-only#bb-tare-' + c.id, {
           text: 'TARE',
           onclick: () => bus.setController(c.id, { ptTare: true }),
         }),
@@ -1109,7 +1157,7 @@ function controllerCard(c) {
     ),
     // Overrides. Both go straight out on the wire — neither waits on the
     // config handshake, because neither can make the stand less safe.
-    el('div.bb-overrides', {},
+    el('div.bb-overrides.panda-only', {},
       el('button.btn.sm#bb-vent-' + c.id, {
         text: 'VENT',
         title: 'Manual vent override (v<side>). Independent of auto-vent, and\n'
@@ -1161,7 +1209,7 @@ function limitsPanel(c, sensor) {
     el('div.bb-lim-grid', {},
       LIMIT_FIELDS.map((f) => {
         const units = f.units || sensor?.units || '';
-        return el('div', {},
+        return el(f.pandaOnly ? 'div.panda-only' : 'div', {},
           el('label.field', {
             for: `bb-${f.key}-${c.id}`,
             title: f.title,
@@ -1183,7 +1231,7 @@ function limitsPanel(c, sensor) {
     ),
     // Arming auto-vent is a checkbox rather than a number, because it is a
     // yes/no decision about whether the board may vent a tank unprompted.
-    el('label.bb-lim-check', {
+    el('label.bb-lim-check.panda-only', {
       title: 'BOARD — the V command\'s auto flag.\n'
            + 'Lets the board open its vent solenoid on its own once the trigger is passed.\n'
            + 'Needs a trigger pressure above.',
@@ -1199,7 +1247,7 @@ function limitsPanel(c, sensor) {
     // A switch rather than a checkbox, matching the enable control below it:
     // this changes how the board runs the loop, where everything above it in
     // this panel only sets a number the loop uses.
-    el('label.toggle.bb-lim-toggle', { id: `bb-predrow-${c.id}` },
+    el('label.toggle.bb-lim-toggle.panda-only', { id: `bb-predrow-${c.id}` },
       el('input', {
         type: 'checkbox',
         id: `bb-predictive-${c.id}`,
@@ -1277,16 +1325,28 @@ async function pushControllerConfig(c) {
   }
 }
 
+/**
+ * Whether a bang-bang card should draw the controls that only the PANDA board
+ * has: VENT, ABORT SIDE, auto-vent, predictive shutoff and the board-PT tare.
+ * The snapshot says so itself (a controller that runs on a cRIO reports
+ * `pandaFeatures: false`), so no page needs to know which driver is running.
+ * A controller that does not say, as on every legacy driver, has them all.
+ */
+function hasPandaControls(rt) {
+  return rt?.pandaFeatures !== false;
+}
+
 /** One-line rendering of the limits, for the collapsed summary row. */
 function limitSummary(rt, sensor) {
   const units = sensor?.units ? ` ${sensor.units}` : '';
+  const panda = hasPandaControls(rt);
   return [
     rt.maxOpenMs > 0 ? `pulse ${rt.maxOpenMs}ms` : 'pulse ∞',
     rt.minIntervalMs > 0 ? `dwell ${rt.minIntervalMs}ms` : 'dwell 0',
     rt.maxOpenSeconds > 0 ? `trip ${rt.maxOpenSeconds}s` : 'trip off',
-    rt.ventTrigger != null ? `vent ${rt.ventTrigger}${rt.ventAuto ? ' auto' : ''}` : 'vent off',
+    panda ? (rt.ventTrigger != null ? `vent ${rt.ventTrigger}${rt.ventAuto ? ' auto' : ''}` : 'vent off') : null,
     rt.abortAbove != null ? `abort ${rt.abortAbove}${units}` : 'abort off',
-    rt.predictive ? 'predictive ON' : null,
+    panda && rt.predictive ? 'predictive ON' : null,
   ].filter(Boolean).join(' · ');
 }
 
@@ -1473,6 +1533,8 @@ function updateSidebar() {
     const sensor = bus.sensor(c.sensor);
 
     const board = rt.board;
+    const panda = hasPandaControls(rt);
+    for (const n of $(`#bb-card-${c.id}`)?.querySelectorAll('.panda-only') ?? []) n.classList.toggle('hidden', !panda);
     // The pressure the BOARD is regulating on. The DAQ channel is a second
     // sensor on the same tank and is shown beneath it, not in place of it —
     // reading the wrong one is how you conclude a loop is misbehaving when
@@ -1557,7 +1619,7 @@ function updateSidebar() {
               + `the board's own transducer.\nClick to re-zero at the current reading.`
             : `Zero the board's own transducer on side ${rt.side} against what it reads now.\n`
               + 'This is the pressure the REGULATOR runs on, and it is saved to the board.';
-      $(`#bb-untare-${c.id}`)?.classList.toggle('hidden', !tared || tareBtn.disabled);
+      $(`#bb-untare-${c.id}`)?.classList.toggle('hidden', !panda || !tared || tareBtn.disabled);
     }
 
     const ventBtn = $(`#bb-vent-${c.id}`);

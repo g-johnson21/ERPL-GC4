@@ -90,6 +90,13 @@ function update() {
     }
   }
 
+  // A coil that is not doing what it was told, as the controller found it
+  // (cRIO drivers; PROTOCOL 4.1). Under a regulator too: a pulsing coil is
+  // allowed to disagree with the last command, a dead one is not.
+  if (v.dc?.fault) {
+    tip.append(el('div.vt-detail.vt-fault', { text: `FEEDBACK FAULT — ${v.dc.id}: ${v.dc.fault}` }));
+  }
+
   for (const line of detail?.(valve) || []) {
     if (line) tip.append(el('div.vt-detail', { text: line }));
   }

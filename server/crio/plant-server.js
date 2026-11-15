@@ -121,6 +121,7 @@ export class PlantServer {
         requiresArm: requireArm && v.requiresArm !== false,
         momentary: Boolean(v.momentary),
         momentaryMs: v.momentaryMs ?? 1000,
+        normallyOpen: Boolean(v.normallyOpen),
       })),
       sensors: this.config.sensors.map((s) => s.id),
     };

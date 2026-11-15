@@ -7,12 +7,17 @@
  *   crio       connect to a controller that is already running, at
  *              --crio-host / --crio-port (default 7400).
  *
+ * crio-sim gives the controller a black-box directory and no state directory;
+ * crio passes nothing, because a real cRIO is configured where it runs.
+ *
  * Both take --crio-node (the node id the controller must report; default
  * "gse") and, for a controller that wants one, --crio-token or GC_CRIO_TOKEN.
  *
  * Phase 1 has one node, taken from the command line. A `nodes` list in the
  * stand config is the next step; RemoteStandController already takes a list.
  */
+import path from 'node:path';
+
 import { PlantServer } from './plant-server.js';
 import { RemoteStandController } from './remote-stand.js';
 import { startLocalController } from './local-controller.js';
@@ -46,6 +51,9 @@ export async function createCrioStand({ driverName, configStore, args, root, onE
         plant: `127.0.0.1:${plantPort}`,
         standName: cfg.meta?.standName,
         token,
+        // The black box lives with the recordings, so what a test left behind
+        // is found where its CSV is. No state dir (see local-controller.js).
+        logDir: path.resolve(root, cfg.recording?.directory ?? 'data', 'crio-blackbox'),
         onLine: (line) => console.log(`[controller] ${line}`),
       });
     } catch (err) {

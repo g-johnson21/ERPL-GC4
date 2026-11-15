@@ -8,6 +8,12 @@
       "port": 5173
     },
     {
+      "name": "gc4-crio-sim",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server/index.js", "--driver=crio-sim", "--port=5177", "--no-spectator"],
+      "port": 5177
+    },
+    {
       "name": "gc4-sim-moe",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "sim", "--", "--port=5175", "--config=config/moe.json", "--no-spectator"],

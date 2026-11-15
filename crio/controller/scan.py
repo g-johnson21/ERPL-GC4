@@ -1,8 +1,8 @@
 """The scan loop: one fixed-period cycle, the same order every time.
 
     1. INPUTS    take the newest sample of every channel into the input image
-    2. SAFETY    watchdogs and stand-wide trips          (stub until Phase 2)
-    3. BLOCKS    bang-bang regulators                    (stub until Phase 2)
+    2. SAFETY    the link watchdog and stand-wide trips; toward safe only
+    3. BLOCKS    bang-bang regulators
     4. SCRIPTS   cyclic rules and sequences              (stub until Phase 3)
     5. GATE      requests from GC and housekeeping commands, each through
                  Stand.gate()
@@ -96,7 +96,7 @@ class ScanTimer(object):
 class Scan(object):
     def __init__(self, io, stand, inbox, outbox, hz=100, telemetry_hz=50,
                  link_info=None, clock=time.monotonic, wall=time.time,
-                 sleep=time.sleep, node="gse"):
+                 sleep=time.sleep, node="gse", blackbox=None):
         self.io = io
         self.stand = stand
         self.inbox = inbox
@@ -110,6 +110,7 @@ class Scan(object):
         self.wall = wall
         self.sleep = sleep
         self.node = node
+        self.blackbox = blackbox
         self.timer = ScanTimer(self.hz)
         self.inputs = None
         self.seq = 0
@@ -133,10 +134,15 @@ class Scan(object):
         self.inputs = self.io.read_inputs()
 
     def phase_safety(self):
-        """Hardware watchdog kick, link watchdog, stand-wide trips. Phase 2."""
+        """Link watchdog and stand-wide trips. (The hardware dead-man toggle
+        joins it with the real output modules, Phase 4.)"""
+        readings = self.inputs.readings if self.inputs else {}
+        feedback = self.inputs.feedback if self.inputs else None
+        self.stand.safety(self.now, readings, self.link_info().get("hbAgeMs"), feedback)
 
     def phase_blocks(self):
-        """Bang-bang regulators. Phase 2."""
+        """Bang-bang regulators."""
+        self.stand.run_blocks(self.now, self.inputs.readings if self.inputs else {})
 
     def phase_scripts(self):
         """Cyclic rules, then running sequences. Phase 3."""
@@ -156,8 +162,15 @@ class Scan(object):
         self.io.write_outputs(self.stand.outputs)
 
     def phase_publish(self):
-        for ev in self.stand.drain_events():
+        events = self.stand.drain_events()
+        for ev in events:
             self.outbox.event(ev)
+        if self.blackbox is not None:
+            self.blackbox.sample(self.now, self.wall(), self.stand, self.inputs, events)
+        # Arm, abort or a regulator changed: say so now, not a frame later.
+        if self.stand.changed:
+            self.stand.changed = False
+            self.outbox.event(self.frame("state"))
         if self._scan_no % self.publish_every == 0:
             self.outbox.telemetry(self.frame())
 
@@ -179,14 +192,18 @@ class Scan(object):
             "t": self.now,
             "time": self.wall(),
             "scan": self.timer.stats(),
-            "bundleHash": None,
+            "bundleHash": st.bundle_hash,
             "armed": st.armed,
-            "abort": {"active": False, "reason": None},
+            "abort": {"active": st.aborted, "reason": st.abort_reason},
             "readings": dict(inp.readings) if inp else {},
             "invalid": dict(inp.invalid) if inp else {},
+            "tare": self.io.tare_status(),
             "valves": st.valves_frame(),
+            "blocks": st.blocks_frame(self.now),
             "link": {"hbAgeMs": info.get("hbAgeMs"), "droppedFrames": info.get("droppedFrames", 0)},
         }
+        if self.blackbox is not None:
+            frame["blackbox"] = self.blackbox.status()
         if inp and inp.extra:
             # Backend extras (the plant's hand valves and regulators). Not in
             # PROTOCOL.md; additive, and a client that does not know a field
@@ -212,9 +229,12 @@ class Scan(object):
         if handler is None:
             reply = {"re": rid, "ok": False, "error": "unknown op %r" % (op,)}
         else:
-            ok, err = handler(args, src, self.now)
+            result = handler(args, src, self.now)
+            ok, err = result[0], result[1]
             if ok:
                 reply = {"re": rid, "ok": True, "state": self.frame("state")}
+                if len(result) > 2 and result[2]:
+                    reply.update(result[2])
             else:
                 reply = {"re": rid, "ok": False, "error": err}
         self.outbox.reply(conn, reply)

@@ -106,6 +106,9 @@ export function fmtValue(v, decimals = 1) {
  */
 export function coilState(valve, commandedState, dc) {
   if (!dc || typeof dc.energized !== 'boolean') return 'unknown';
+  // A controller that checks its own coils (the cRIO) reports a fault it has
+  // already waited out the settling time for; that outranks this comparison.
+  if (dc.fault) return 'fault';
   const shouldEnergize = valve.normallyOpen
     ? commandedState === 'closed'
     : commandedState === 'open';

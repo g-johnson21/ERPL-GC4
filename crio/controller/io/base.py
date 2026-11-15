@@ -18,18 +18,70 @@ class Inputs(object):
     invalid   sensor id -> why there is no value (open circuit, link down, ...)
     extra     optional backend-specific data to attach to telemetry (the plant
               backend puts the simulator's hand-valve block here)
+    feedback  valve id -> measured coil current in amps, or None when the
+              backend does not measure it
     """
 
-    __slots__ = ("readings", "invalid", "extra")
+    __slots__ = ("readings", "invalid", "extra", "feedback")
 
-    def __init__(self, readings=None, invalid=None, extra=None):
+    def __init__(self, readings=None, invalid=None, extra=None, feedback=None):
         self.readings = readings if readings is not None else {}
         self.invalid = invalid if invalid is not None else {}
         self.extra = extra if extra is not None else {}
+        self.feedback = feedback
+
+
+class Tares(object):
+    """Zero offsets in engineering units, for a backend with nothing better.
+
+    The real modules zero in the card's own units, before conversion, so the
+    raw trace and the converted one agree (that backend overrides tare()).
+    This is the plain version: remember the raw reading at the moment of the
+    tare and subtract it from then on.
+    """
+
+    def __init__(self):
+        self.offsets = {}
+
+    def apply(self, raw):
+        if not self.offsets:
+            return raw
+        out = dict(raw)
+        for sid, off in self.offsets.items():
+            if sid in out:
+                out[sid] = out[sid] - off
+        return out
+
+    def tare(self, ids, clear, raw):
+        """Returns (tared, skipped). A channel with no reading keeps whatever
+        zero it had and is named in `skipped`, rather than being zeroed to nothing."""
+        tared, skipped = [], []
+        for sid in ids:
+            if clear:
+                self.offsets.pop(sid, None)
+                tared.append(sid)
+            elif isinstance(raw.get(sid), (int, float)) and not isinstance(raw.get(sid), bool):
+                self.offsets[sid] = float(raw[sid])
+                tared.append(sid)
+            else:
+                skipped.append(sid)
+        return tared, skipped
 
 
 class IOBackend(object):
     name = "base"
+    # Whether tare() works, and whether read_inputs() carries coil currents.
+    can_tare = False
+    has_feedback = False
+
+    def tare(self, ids, clear):
+        """Zero (or un-zero) sensors. Returns (tared ids, skipped ids)."""
+        return [], list(ids)
+
+    def tare_status(self):
+        """sensor id -> the offset being subtracted, for every sensor this
+        backend CAN zero (0 included: the key is what offers a TARE button)."""
+        return {}
 
     def describe(self):
         """What this backend wires up, until bundles carry it (Phase 2).

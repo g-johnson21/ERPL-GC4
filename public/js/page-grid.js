@@ -236,6 +236,7 @@ function updateValves() {
     if (dcEl) {
       dcEl.classList.toggle('hidden', !dc);
       dcEl.dataset.mismatch = 'false';
+      dcEl.title = '';
       if (dc && owner) {
         // Pulsing, so "energized" and "commanded" disagree half the time by
         // design. Show the current; claim no mismatch.
@@ -247,6 +248,14 @@ function updateValves() {
         // the flow state, or every NO vent reads as a permanent fault.
         const shouldEnergize = valve.normallyOpen ? state === 'closed' : state === 'open';
         dcEl.dataset.mismatch = String(dc.energized !== shouldEnergize);
+      }
+      // A fault the controller itself found (it waited out the settling time,
+      // and it holds under a regulator too): drawn as the mismatch is, with
+      // the reason a hover away.
+      if (dc?.fault) {
+        dcEl.dataset.mismatch = 'true';
+        dcEl.textContent += ' · FAULT';
+        dcEl.title = `${dc.id}: ${dc.fault}`;
       }
     }
 

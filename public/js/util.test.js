@@ -40,6 +40,13 @@ test('a coil that did not do what it was told is a fault, either direction', () 
   assert.equal(coilState(NO, 'open', on), 'fault', 'told to open, still holding shut');
 });
 
+test('a fault the controller itself reported wins, even when the coil looks right', () => {
+  // The cRIO waits out the settling time before it says so, and holds the
+  // finding under a regulator, where the comparison above is not made.
+  assert.equal(coilState(NC, 'open', { ...on, fault: 'commanded ENERGIZED, measured 0.02 A' }), 'fault');
+  assert.equal(coilState(NC, 'open', { ...on, fault: null }), 'on');
+});
+
 test('no current sense claims nothing rather than reporting de-energized', () => {
   // 'unknown' hides the dot. Returning 'off' would state, in grey, that a
   // channel nobody measures is confirmed de-energized.

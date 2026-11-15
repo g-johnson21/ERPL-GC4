@@ -66,7 +66,7 @@ test('hello returns the valve and sensor tables the controller sets itself up fr
   assert.deepEqual(r.result.sensors, draco.sensors.map((s) => s.id));
   assert.equal(r.result.valves.length, draco.valves.length);
   const press = r.result.valves.find((v) => v.id === 'SV-LOXBB');
-  assert.deepEqual(press, { id: 'SV-LOXBB', safeState: 'closed', requiresArm: true, momentary: false, momentaryMs: 1000 });
+  assert.deepEqual(press, { id: 'SV-LOXBB', safeState: 'closed', requiresArm: true, momentary: false, momentaryMs: 1000, normallyOpen: false });
   const vent = r.result.valves.find((v) => v.id === 'SV-LOXV');
   assert.equal(vent.safeState, 'open');
 });
