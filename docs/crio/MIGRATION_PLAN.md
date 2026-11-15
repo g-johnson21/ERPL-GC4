@@ -35,18 +35,18 @@ several of them can change the design, so do them first.
 | 0.4 | Move the 9208, 9237 and both 9211s into the cRIO and read them with the channel setup from `daq_streamer.py` | Confirms the acquisition code carries over, and the module names on a cRIO |
 | 0.5 | Measure the real update rate of each module | Sets what a 200 Hz scan can actually see |
 | 0.6 | Scan benchmark: an empty scan loop at 100 and 200 Hz with all input tasks running, for one hour, logging period and jitter | The acceptance test for Python on this target |
-| 0.7 | Measure the coil current of every solenoid type and the igniter | Chooses the output module, or shows a driver board is needed |
-| 0.8 | Choose and buy the output module(s) | Candidates to check against 0.7: NI 9472 and 9474 (8 channels, sourcing), NI 9477 (32 channels, sinking), NI 9485 (8 solid-state relays). Verify ratings on the datasheets |
+| 0.7 | Measure the coil current of every solenoid type and the igniter | Sizes the relay contacts and sets each channel's "energized" threshold for the feedback card |
+| 0.8 | Record the digital output card and relay part numbers, and confirm the card can drive the relay coils and that a de-energized relay leaves the solenoid de-energized | The outputs are a DO card switching relays; the relays carry the coil current |
 | 0.9 | With an output energized: kill the controller process, then pull Ethernet, then pull cRIO power. Record what the output does each time | The dead-man design depends on the answer |
 | 0.10 | Check which NI watchdog facilities exist on this controller under Linux RT | A possible second layer under the dead-man relay |
 | 0.11 | Choose and bench-test a missing-pulse relay for valve bus power | ARCHITECTURE §6.3 |
-| 0.12 | Decide on valve current feedback: keep it (add an input module and shunts) or drop it | Replaces the PANDA's `dcStatus` |
+| 0.12 | Record the analog feedback card, how current is sensed (shunt or hall sensor, and its scaling to amps), and which input reads which output channel | Valve current feedback replaces the PANDA's `dcStatus` |
 | 0.13 | Decide whether to replace the two 9211s with one faster, denser thermocouple module | Frees a slot and removes the slowest read on the stand |
 | 0.14 | Fix the pad network: static addresses, which interface the cRIO binds to, cable or bridge | Needed by the protocol |
 
 **Exit:** 0.3 passes. 0.6 shows the 99.9th percentile of scan jitter under 2 ms
-and no overruns in an hour at the chosen rate. Output modules are ordered. The
-behaviour in 0.9 is written down.
+and no overruns in an hour at the chosen rate. The output and feedback cards are identified and wired on the
+bench. The behaviour in 0.9 is written down.
 
 If 0.6 fails at 200 Hz, run at 100 Hz. If it fails at 100 Hz, the scan loop is
 rewritten in C++ behind the same interfaces; phases 1 to 3 are unaffected.
@@ -62,7 +62,7 @@ and back, with a simulated stand behind it.
 | 1.2 | `crio/controller/`: process skeleton, scan loop with self-timing, the I/O interface, the comms process |
 | 1.3 | `io/plant.py` and `server/crio/plant-server.js`: the existing JS simulators as the plant |
 | 1.4 | `server/crio/link.js`: connect, reconnect, heartbeat with the stop-when-deaf rule, request/reply |
-| 1.5 | `server/crio/remote-stand.js`: `RemoteStandController` with `snapshot()` in the existing shape |
+| 1.5 | `server/crio/remote-stand.js`: `RemoteStandController` with `snapshot()` in the existing shape. Written against a list of nodes (one for now): one link per node, commands routed by the owning node, telemetry merged, the node's capability list respected |
 | 1.6 | `--driver=crio-sim` and `--driver=crio` in `server/index.js` and the startup window |
 | 1.7 | Minimal controller state: valve outputs, `valve.set`, `safe_all`, telemetry |
 | 1.8 | The `CRIO` link chip with scan rate and jitter |
@@ -89,6 +89,7 @@ the controller, with the same behaviour.
 | 2.8 | Black-box logger and `log.list` / `log.fetch` | new |
 | 2.9 | Rebind the bang-bang cards, the GN2 card and the GOX purge card to blocks | `public/js/gn2-card.js`, `gox-purge.js`, `chrome.js` |
 | 2.10 | `replay` I/O backend | new |
+| 2.11 | Valve current feedback: amps, energized, and the commanded-versus-measured feedback fault with a settling time; shown on valve cards; the plant backend simulates coil current so it can be tested | `panda.js` `dcStatus` |
 
 Each JS test file for a ported module is carried across case by case. A module's
 port is done when every one of its cases has a passing Python counterpart.
@@ -129,7 +130,7 @@ Needs the cRIO and the output modules.
 | 4.3 | The cRIO wiring section of the hardware files for Draco and MOE; validation that a valve's safe state is its de-energized state |
 | 4.4 | Channels tab: cRIO modules and output lines in place of PANDA DC channels |
 | 4.5 | `crio/deploy/`: install, update, start at boot, roll back; one command from the GC laptop |
-| 4.6 | Valve current feedback, if 0.12 kept it |
+| 4.6 | Valve current feedback from the analog card: channel map, scaling and thresholds in the wiring file |
 | 4.7 | Bench test: every input against a known source, every output against a meter or an unpressurized valve |
 
 **Exit:** on the bench, every channel in both wiring files is verified by
@@ -161,6 +162,25 @@ After one full test campaign on the cRIO.
 | 6.2 | Delete the code in the table below |
 | 6.3 | Make `crio-sim` the default driver |
 | 6.4 | Rewrite README sections: Connecting real hardware, Bang-bang pressure control, Safety model, Comms loss, Architecture, Testing. Update `GC_USERS_GUIDE.md`. Archive `HANDOVER_COMMS.md` |
+
+## Phase 7 — The launch vehicle: GSE cRIO plus avionics
+
+Later, and dependent on the avionics design. Phases 1 to 6 keep it possible;
+this phase does it. See ARCHITECTURE §7.
+
+| # | Task |
+|---|---|
+| 7.1 | Agree the avionics interface: transport, message format, what it reports, what it accepts, its own safety behaviour on link loss |
+| 7.2 | Decide how cross-node logic is coordinated (D10) and how an abort reaches both nodes without GC (D11) |
+| 7.3 | `nodes` in the stand config; split MOE's valves and sensors between `gse` and `vehicle` |
+| 7.4 | The `avionics` node adapter in GC, or PROTOCOL.md implemented on the avionics side |
+| 7.5 | Per-node link chips, sync state and capability-driven controls on the pages |
+| 7.6 | Per-node script folders and deployment; the checker's cross-node refusal |
+| 7.7 | A simulated avionics node, so the two-node stand can be exercised with no hardware |
+| 7.8 | Integration: fault drills with each node and each link failed in turn, then a full dry countdown |
+
+**Exit:** GC operates MOE's GSE and vehicle together on one set of screens, and
+every drill in 7.8 ends with both nodes safe.
 
 ### What gets deleted at cutover
 
@@ -197,7 +217,7 @@ works in the simulator and has a test.
 | CSV recording with events, derived columns, `.meta.json` | 1 |
 | PT and valve alerts, timers, spectator, PIN | unchanged |
 | Link chips with age | 1 |
-| Valve current feedback (`dcStatus`) | 4, if kept |
+| Valve current feedback (`dcStatus`) | 2 (simulated), 4 (real card) |
 | Predictive valve shutoff | **dropped unless someone asks for it**; it was a PANDA firmware feature |
 | PANDA autosequencer option | dropped; every sequence runs on the cRIO |
 | Board-side PT and its separate tare | dropped; the regulator reads the same transducer the screen does |
@@ -209,14 +229,18 @@ These need an answer from the team, not from the code.
 | # | Decision | Needed by | Recommendation |
 |---|---|---|---|
 | D1 | Link-loss policy: finish the sequence then safe, abort at once, or hold | Phase 2 | Finish, then safe and disarm at 10 s. Needs a safety review |
-| D2 | Output module, and whether a driver board is needed | Phase 0 | From the measured coil currents |
-| D3 | Keep valve current feedback | Phase 0 | Keep it if the budget allows; it has caught wiring faults before |
+| D2 | ~~Output module~~ | | **Decided:** a digital output card switching relays |
+| D3 | ~~Keep valve current feedback~~ | | **Decided:** kept, on an analog input card |
+| D3a | Is a valve feedback fault an alert, or a trip | Phase 2 | An alert by default, with a per-valve option to make it a trip |
 | D4 | Replace the 9211s | Phase 0 | Yes if an 8-slot chassis is not available; otherwise optional |
 | D5 | Dead-man relay part and where it sits in the valve power path | Phase 0 | Downstream of the e-stop, upstream of the output modules' supply |
 | D6 | Does a rule fault abort the stand | Phase 3 | Yes |
 | D7 | May rules and trips be activated while armed | Phase 3 | No |
 | D8 | Where scripts live: one folder per stand in this repo | Phase 3 | Yes, `scripts/draco/`, `scripts/moe/`, tracked |
 | D9 | Shared token for the cRIO link, and who may be commander | Phase 1 | One commander, token in the stand config |
+| D10 | How logic spanning the GSE cRIO and the avionics is coordinated: by GC, by the cRIO leading over the umbilical, or by hardwired signals | Phase 7 | Start with GC coordinating; move sequencing to the cRIO if the avionics link allows |
+| D11 | How an abort on one node reaches the other without GC | Phase 7 | A hardwired abort line between them |
+| D12 | Does the avionics speak PROTOCOL.md, or does GC carry an adapter for its own protocol | Phase 7 | Adopt PROTOCOL.md if the avionics can; otherwise an adapter |
 
 ## Risks
 
@@ -229,3 +253,4 @@ These need an answer from the team, not from the code.
 | The branch lives a long time | Painful merges | Additive changes only until Phase 6; merge `main` in often |
 | Scripts give members more authority than they are ready for | An unreviewed interlock change on test day | The check and upload path, activation rules, the sync chip, scripts tracked in git and reviewed like code |
 | Two stands, one controller design | MOE flight-side differences surface late | Build and test both wiring files from Phase 1 on |
+| The avionics interface is not defined yet | Phase 7 rework, or single-cRIO assumptions baked into GC | Node ids, per-node links and capability lists are in from Phase 1; the avionics is behind an adapter |

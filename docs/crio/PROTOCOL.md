@@ -30,12 +30,20 @@ be lossy; nothing else would change.
 ```
 GC   -> {"op":"hello","id":1,"args":{"proto":1,"role":"commander","client":"gc4","token":"..."}}
 cRIO -> {"re":1,"ok":true,"result":{
-           "proto":1,"controller":"0.1.0","stand":"Draco",
+           "proto":1,"controller":"0.1.0","stand":"Draco","node":"gse",
+           "caps":["valves","feedback","blocks","sequences","scripts","bundle","blackbox","tare"],
            "bundleHash":"3f9a…","armed":false,"aborted":false,
            "sequence":null,"uptimeS":8123,"time":1794700000.123}}
 ```
 
 - `proto` must match. A mismatch is refused with both versions named.
+- `node` is which controller this is. A stand may have several (ARCHITECTURE
+  §7); GC opens one connection to each and refuses a node whose id is not the
+  one its config expects at that address.
+- `caps` lists what this node can do. GC offers only those controls for it. A
+  node that is not a cRIO, such as the vehicle avionics, may implement a subset
+  of this protocol or be reached through an adapter that presents the same
+  operations.
 - `role` is `commander` or `monitor`. **There is one commander.** A second
   commander is refused while the first one's heartbeat is alive. Monitors may
   only subscribe to telemetry and events.
@@ -105,7 +113,8 @@ At `telemetry.streamRateHz`. The scan runs faster; this is a sample of it.
  "readings":{"PT4":468.2,"TC3":-290.1},
  "invalid":{"PT9":"open circuit"},
  "tare":{"PT4":0.0},
- "valves":{"SV-LOXBB":{"state":"closed","owner":"block:bb-ox","at":8120.2,"src":"block:bb-ox"}},
+ "valves":{"SV-LOXBB":{"state":"closed","owner":"block:bb-ox","at":8120.2,"src":"block:bb-ox",
+                       "amps":0.02,"energized":false,"fault":null}},
  "blocks":{"bb-ox":{"enabled":true,"active":true,"setpoint":470,"deadband":15,"phase":"holding"}},
  "sequence":{"id":"hot_fire","t":3.42,"line":18,"waiting":"wait_until PT5 > 250","hold":null},
  "rules":{"lox_tank_relief":{"enabled":true,"true":false}},
@@ -116,6 +125,10 @@ At `telemetry.streamRateHz`. The scan runs faster; this is a sample of it.
 
 `t` is the cRIO's monotonic clock in seconds and is what orders events. `time`
 is its wall clock. `seq` increases by one per frame, so GC can see drops.
+
+For each valve, `amps` is the measured coil current, `energized` is that current
+against the channel's threshold, and `fault` is set when the measured state has
+disagreed with the commanded one for longer than the settling time.
 
 A reading that is missing from `readings` has no valid value; `invalid` says
 why where the module can tell. GC renders that as `––––`, as it does now for a

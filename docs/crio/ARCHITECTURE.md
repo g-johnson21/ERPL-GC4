@@ -22,6 +22,9 @@ the NI cDAQ + PANDA board onto one NI CompactRIO. Companion documents:
 | Where it is written and operated from | The GC computer: edit, check, upload, start, stop, tune, watch |
 | cRIO program language | Python on NI Linux Real-Time. No LabVIEW |
 | Control loop rate | 100–200 Hz scan |
+| Valve drive | A cRIO digital output card switches relays; the relays switch the solenoids |
+| Valve feedback | A cRIO analog input card measures coil current on every channel |
+| Beyond one cRIO | The design must extend to a cRIO for the ground support equipment working alongside the team's own avionics stack on the launch vehicle. See §7 |
 
 ## 1. The change in one picture
 
@@ -81,25 +84,30 @@ The four acquisition modules move from the cDAQ chassis into the cRIO.
 | Pressure, 4–20 mA | NI 9208 | 16 | As today |
 | Load cells | NI 9237 | 4 | As today |
 | Thermocouples | NI 9211 x2 | 8 | As today. Slow, and two slots; see open decisions |
-| Valves and igniter | digital output, to be chosen | 16 minimum (MOE has 16 valves, Draco 11) | **New purchase** |
+| Valves and igniter | digital output card, driving relays | 16 minimum (MOE has 16 valves, Draco 11) | The relays carry the coil current, not the card |
+| Coil current feedback | analog input card | one per output channel | Replaces the PANDA's current sense |
 
 That is six slots, so the controller needs an 8-slot chassis (for example a
 cRIO-9045 or 9056). A 4-slot unit does not fit this plan without swapping the
 two 9211s for one denser thermocouple module.
 
-### 3.2 Things the PANDA did that need a hardware answer
+### 3.2 What replaces the PANDA
 
-These are not software problems, and the plan cannot close them from here. They
-are listed in [MIGRATION_PLAN.md](MIGRATION_PLAN.md) as Phase 0 decisions.
+The PANDA retires completely. Nothing in the new system speaks its protocol.
 
-1. **Coil drive.** A C Series digital output module switches roughly 0.75–1 A
-   per channel depending on the module. Measure the coil current of the largest
-   solenoid first. If it exceeds the module rating, the module drives a relay or
-   MOSFET board and that board drives the coils.
-2. **Valve feedback.** The PANDA reports per-channel coil current, and GC uses
-   it (`dcStatus`) to show whether a coil is really energized. The cRIO has no
-   equivalent unless a current-sense input is added. Decide whether to keep the
-   feature (an analog input module reading shunts or hall sensors) or drop it.
+1. **Coil drive.** The digital output card switches a relay per channel and the
+   relay switches the solenoid. The card only has to drive relay coils, so its
+   per-channel current rating is not the limit; the relay contacts are. The
+   relay's de-energized contact must leave the solenoid de-energized.
+2. **Valve feedback.** The analog input card measures the current in each
+   solenoid circuit. The controller turns that into, per valve: the current in
+   amps, whether the coil counts as energized (above a per-channel threshold),
+   and whether that agrees with what was commanded. A disagreement that lasts
+   longer than a settling time is a **feedback fault** on that valve. It is
+   shown on the valve card, logged, readable from scripts, and can be made a
+   trip. This is what `dcStatus` did, with one improvement: the check runs on
+   the controller every scan, so a relay that failed to pull in or a welded
+   contact is caught whether or not GC is connected.
 3. **Arm relay.** The PANDA has a physical arm latch. Keep a physical arm relay
    on valve bus power, driven by one cRIO output, in series with the key switch
    and e-stop.
@@ -251,6 +259,10 @@ migration keeps that surface and puts a second implementation behind it:
 | `server/crio/program-store.js` | The scripts on disk, checking, upload, the in-sync hash |
 | `server/crio/plant-server.js` | Serves the existing JS physics simulators to a locally spawned controller |
 
+`RemoteStandController` is written against a list of nodes from the start, even
+while that list has one entry, so that adding the vehicle later is a config
+change and an adapter rather than a rewrite (§7).
+
 `server/index.js` picks the implementation from the driver:
 
 ```bash
@@ -308,6 +320,7 @@ keeps its meaning. Details are in [PROTOCOL.md](PROTOCOL.md).
 | Screen | Change |
 |---|---|
 | Header | One `CRIO` link chip with scan rate and jitter; a program chip showing the sync state. `NIDAQ` and `PANDA` chips go |
+| Valve cards | Coil current and the energized state come from the feedback card. A feedback fault marks the valve |
 | Control Grid, P&ID | Unchanged. The yellow "owned by a loop" state now comes from the gate's owner field for any block or script |
 | Bang-bang cards | Same controls. The PUSH CONFIG echo handshake, board-PT tare and board-versus-DAQ divergence go, since the regulator reads the same transducer the screen does |
 | Config > Autosequences | Unchanged editor. "Use Panda Autosequencer" goes; every sequence runs on the cRIO |
@@ -397,7 +410,84 @@ place of it.
 - Nothing but an operator starts or stops a GC recording.
 - Escape is ABORT from every page.
 
-## 7. Testing
+## 7. More than one controller
+
+Draco is one cRIO. The launch vehicle is not: its ground support equipment will
+be on a cRIO, and the vehicle itself is run by the team's own avionics stack.
+GC has to operate both at once, on the same screens. That is a later phase, but
+it shapes three things that are built from the start.
+
+### 7.1 Nodes
+
+A **node** is a controller that owns a set of valves and sensors and enforces
+its own safety on them. A stand config names its nodes, and every valve and
+sensor belongs to exactly one:
+
+```json
+"nodes": [
+  { "id": "gse",     "kind": "crio",     "host": "192.168.1.20" },
+  { "id": "vehicle", "kind": "avionics", "host": "192.168.1.30" }
+]
+```
+
+Draco's config has one node and never mentions it. MOE's will have two.
+
+Rules that hold for any number of nodes:
+
+- **One owner per valve.** A valve is commanded only through its own node, and
+  that node's gate decides.
+- **Each node is safe on its own.** Its trips, interlocks, link-loss policy and
+  dead-man use its own sensors and outputs. No node's safety depends on another
+  node or on GC being reachable.
+- **GC is the only thing that sees everything.** It holds one link per node,
+  merges their telemetry into the one snapshot the pages already use, and routes
+  each command to the node that owns the target. Each node gets its own link
+  chip and its own sync state.
+- **ARM, DISARM, ABORT and SAFE ALL go to every node.** If one node aborts, GC
+  aborts the others. Because that relay goes through GC, it is a convenience and
+  not a safety layer; see §7.3.
+
+### 7.2 The avionics stack as a node
+
+The avionics is not a cRIO and may not run Python or speak JSON over TCP. GC
+therefore talks to nodes through an adapter with one interface: connect, a
+capability list, telemetry in, commands out.
+
+| Adapter | Speaks | Capabilities |
+|---|---|---|
+| `crio` | [PROTOCOL.md](PROTOCOL.md) | everything in this document |
+| `avionics` | whatever the avionics defines | declared by the adapter: at minimum valves and sensors; regulators, sequences and scripts only if the avionics has them |
+
+The screens follow the capability list. A node that cannot run scripts shows no
+script controls; a node with its own bang-bang shows a card bound to it.
+
+If the avionics team can adopt PROTOCOL.md directly, the adapter is the `crio`
+one and nothing else is needed. If the avionics runs Linux, the controller
+program itself could run there with a different I/O backend. Both are decisions
+for when the avionics design is known.
+
+### 7.3 Logic that spans nodes
+
+A hot fire or a launch countdown touches GSE valves and vehicle valves in one
+timeline. A script runs on one node and can only see and command that node, so
+something has to coordinate. The options:
+
+| Option | How | Cost |
+|---|---|---|
+| **A. GC coordinates** | GC starts a sequence on each node at the same instant; each node runs its own half | Simple. Start is only as synchronized as the network. Cross-node conditions ("open the vehicle valve when the GSE pressure is up") cannot be expressed on a node |
+| **B. One node leads** | The GSE cRIO has a direct link to the avionics (the umbilical) and reads and commands the vehicle's points through it. Cross-node sequences run on the cRIO | Survives a dead GC laptop. Needs a node-to-node link and a defined behaviour for when the umbilical separates |
+| **C. Hardwired signals** | A small number of discrete lines between the nodes: abort, arm, a start strobe | Independent of all software. Carries only a few facts |
+
+The recommendation is **C for abort always, B for sequencing if the avionics
+link allows it, A as the starting point** because it needs nothing from the
+avionics. An abort that must reach both nodes should not depend on GC or on
+Ethernet.
+
+This is recorded as an open decision. What is fixed now is only what keeps the
+options open: node ids in the config and the protocol, one link per node in GC,
+and scripts that are deployed per node.
+
+## 8. Testing
 
 | Level | What runs | Hardware |
 |---|---|---|

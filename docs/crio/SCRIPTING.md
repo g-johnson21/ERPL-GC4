@@ -81,7 +81,7 @@ config where two ids collide after that change.
 | Kind | Reading it | Commanding it |
 |---|---|---|
 | Sensor | `PT4` is the current reading as a number. `valid(PT4)` is whether there is one. `rate(PT4)` is its slope per second, `avg(PT4, 0.5)` its mean over the last half second | none |
-| Valve | `SV_LOXRUN.is_open`, `.is_closed`, `.owner`, `.time_in_state` | `open(v)`, `close(v)`, `pulse(v, seconds)` |
+| Valve | `SV_LOXRUN.is_open`, `.is_closed`, `.owner`, `.time_in_state`, and from the current feedback card `.amps`, `.energized`, `.fault` | `open(v)`, `close(v)`, `pulse(v, seconds)` |
 | Regulator | `bb_ox.enabled`, `.setpoint`, `.deadband`, `.active` | `bb_ox.enable(setpoint=..., deadband=...)`, `bb_ox.disable()`, `bb_ox.set(...)` |
 | Sequence | `hot_fire.running` | `run(hot_fire)` from a sequence, `start(hot_fire)` from a rule |
 | Stand | `armed`, `aborted`, `link_ok`, `scan_time` | `abort("reason")`, `safe_all()`, `log("text")`, `warn("text")` |
@@ -91,6 +91,12 @@ and `PT4 < 250` are both false while PT4 is dead. This is the rule gates follow
 today and it is kept deliberately: a dead transducer must not wave a hot fire
 through, and it must not be read as "pressure is low" either. Use `valid()` when
 the difference matters.
+
+**A script runs on one node and sees only that node's tags.** On a stand with
+more than one controller (a GSE cRIO and the vehicle avionics), scripts are kept
+and deployed per node, and the checker refuses a script that names another
+node's valve or sensor. How logic that spans nodes is coordinated is an open
+decision; see ARCHITECTURE §7.3.
 
 ## 4. Program units
 
