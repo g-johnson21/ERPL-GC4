@@ -1228,3 +1228,35 @@ test('the COPV press tool is an adapter over the copv_press script sequence', as
   assert.deepEqual(link.requests.filter((r) => r.op === 'valve.set').at(-1).args, { valve: 'GN2-VENT', state: 'open' });
   await stand.shutdown();
 });
+
+// ---------------------------------------------------------------- wiring ----
+
+test('a wiring source puts the wiring in the bundle, in the hash, and a wiring change is re-sent', async () => {
+  const config = makeConfig();
+  const link = new FakeLink('gse', FULL);
+  let wiring = { chassis: 'cRIO1', modules: [], sensors: { P1: { module: 'pt', channel: 0 } }, valves: {}, armLine: null };
+  const stand = new RemoteStandController(fakeStore(config), [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(),
+    { station: 'lap', wiring: () => wiring });
+  await stand.start();
+  stand.clock?.stop();
+
+  const first = link.requests.find((r) => r.op === 'bundle.activate');
+  assert.ok(first, 'the bundle was sent on connect');
+  assert.deepEqual(JSON.parse(first.args.text).wiring, wiring);
+  const hashBefore = stand.bundleFor(stand.nodes[0]).hash;
+
+  link.requests.length = 0;
+  wiring = { ...wiring, armLine: 4 };
+  assert.notEqual(stand.bundleFor(stand.nodes[0]).hash, hashBefore, 'the wiring is part of the hash');
+  await stand.wiringChanged();
+  const resent = link.requests.find((r) => r.op === 'bundle.activate');
+  assert.ok(resent, 'a wiring change is a new bundle');
+  assert.equal(JSON.parse(resent.args.text).wiring.armLine, 4);
+});
+
+test('no wiring source (crio-sim, legacy) means a bundle with no wiring key, byte for byte as before', async () => {
+  const { stand } = await make({}, FULL);
+  const b = stand.bundleFor(stand.nodes[0]);
+  assert.equal(Object.keys(JSON.parse(b.text)).join(), 'stand,scripts');
+  assert.equal(b.wiring, null);
+});

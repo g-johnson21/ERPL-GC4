@@ -465,6 +465,9 @@ class Bus {
 
   valveState(id) { return this.state?.valves?.[id]?.state ?? 'closed'; }
 
+  /** The valve's controller is not connected: `valveState` is the last state it reported, not a current one (cRIO drivers). */
+  valveUnknown(id) { return Boolean(this.state?.valves?.[id]?.unknown); }
+
   /**
    * The bang-bang controller driving this valve right now, or null.
    *

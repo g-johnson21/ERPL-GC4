@@ -478,6 +478,7 @@ body.spectator .pid-valve { cursor: default; pointer-events: none; }
    only in a 1 Hz heartbeat, so any open/closed drawn here would be a guess.
    Declared after the open-state rules so it wins over them, and at full
    strength rather than dimmed like a locked valve. */
+.pid-valve[data-unknown="true"] { opacity: 0.4; }
 .pid-valve[data-bb="true"] .sym-fill,
 .pid-valve[data-bb="true"] .sym-fill-strong {
   fill: color-mix(in srgb, var(--warn) 28%, var(--bg));

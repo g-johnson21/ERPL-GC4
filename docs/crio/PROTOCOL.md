@@ -36,6 +36,13 @@ cRIO -> {"re":1,"ok":true,"result":{
            "sequence":null,"uptimeS":8123,"time":1794700000.123}}
 ```
 
+`result.rt` (optional, additive) reports the controller's real-time setup:
+`{"sched":"fifo:40","mlock":"ok","gc":"manual (interval 30s)"}`, each value
+`off: ...` or `failed: ...` with the reason when a step was not done. The same
+object, plus `gcRuns`, `gcLastMs` and `gcMaxMs`, is `scan.rt` in telemetry, and
+`link.comms` (`mode`, `pid`, `restarts`, `telemetryDropped`,
+`reliableOverflows`) reports the comms side. GC may ignore all three.
+
 - `proto` must match. A mismatch is refused with both versions named.
 - `node` is which controller this is. A stand may have several (ARCHITECTURE
   §7); GC opens one connection to each and refuses a node whose id is not the
@@ -111,12 +118,12 @@ reports that as such and takes the next telemetry frame as the truth.
 | `hello` | `proto`, `role`, `client`, `token` | First message on a connection |
 | `hb` | none | Heartbeat. No reply. See §5 |
 | `arm` | `armed` | Closes or opens the ARM relay, which powers every valve and igniter channel. Arming allows energizing commands; disarming drops power, so every valve falls to its de-energized position (each valve's `at` changes and its `src` is `disarm`), and one log line says so. While disarmed the gate refuses every command that would energize a coil, for every valve, with `stand is DISARMED - valve power is off` |
-| `abort` | `reason` | Always accepted |
 | `abort.clear` | none | Leaves the stand disarmed |
 | `valve.set` | `valve`, `state` | Through the command gate |
 | `safe_all` | none | Always accepted |
 | `block.set` | `id`, plus any of `enabled`, `setpoint`, `deadband`, `maxOpenMs`, `minIntervalMs`, `maxOpenSeconds`, `ventTrigger`, `ventAuto`, `sensor` | Regulator settings. Limits are enforced on the cRIO. Not `abortAbove` |
 | `block.vent`, `block.abort` | `id` | The manual overrides on the bang-bang card |
+| `abort` | `reason` | Latches ABORT: regulators off, the running sequence halted, every valve the abort sequence does not name driven to its `abortState` at once, then the abort sequence (`safety.abortSequenceId`) started for the valves it names. With no abort sequence, or one that cannot start, every abort state is applied directly. Always accepted |
 | `seq.start` | `id` | A timeline sequence (its autosequence id) or a script sequence (its function name). Refused: unknown id, another sequence running, `requiresArm` while disarmed, any sequence but the abort sequence during ABORT, or a GOX purge valve that cannot be closed |
 | `seq.stop` | `reason` | Halts without safing |
 | `seq.proceed` | `token` | Answers a `hold_point`. The token names the specific hold, so a stale click cannot release a later one: a token that is not the current hold's is refused with `stale token` |
@@ -304,7 +311,7 @@ The table above is the target. As built in Phase 2:
   number format (so, as built, `hash` is not over a canonical encoding of the
   parts as the table above says). `bundle.upload` and `bundle.get` do not exist
   yet; there is no staged bundle.
-- **The bundle holds `stand`, `scripts` and (later) `wiring`.** `stand` is what the
+- **The bundle holds `stand`, `scripts` and, for `--driver=crio`, `wiring`.** `stand` is what the
   controller acts on: its valves (with `normallyOpen`) and sensors, `safety`,
   `bangbang`, `gn2Press`, `goxPurge` (`{valve, sensor}`, when the node owns
   both), `feedback` (when the stand config has one), `scripts` (`{stepBudget, totalStepBudget}`,
@@ -313,6 +320,32 @@ The table above is the target. As built in Phase 2:
   Alerts, the P&ID and the UI are not in it. `scripts` is `{"name.py": "source"}`.
   Keep `stand` free of anything volatile (timestamps): the "may this be
   activated while armed" test compares it.
+- **`wiring` is the `crio` section of the hardware file** (`--hardware-config`
+  of `--driver=crio`; template `config/hardware-crio.example.json`), with its
+  `_comment` keys dropped so a comment edit does not change the hash. It is
+  present only for `--driver=crio`: `crio-sim` sends none (the plant is its
+  wiring), and a bundle without one leaves the controller on the wiring it has
+  (its `--hardware` file, or none). Shape:
+  `{chassis, modules: [{id, role, product, slot|null, rateHz?, staleS?, rangeV?,
+  excitationV?, bridgeOhms?, device?}], sensors: {id: {module|null, channel|null,
+  ...metadata}}, valves: {id: {line|null, senseChannel|null, shuntOhms?}},
+  armLine|null, deadmanLine|null}`. Roles are `relays` (NI-9476), `coilSense`
+  (NI-9205), `pt` and `ptFast` (NI-9208), `tc` (NI-9211) and `lc` (NI-9237).
+  Every assignment may be null; null is "not wired yet" and is accepted. A
+  controller whose backend takes wiring (`--io daqmx`) checks it before
+  activating: a duplicate relay or sense line, a channel the module does not
+  have, a module id that is not in the list, two modules of one model with no
+  slot to tell them apart once channels are assigned on them, and a few
+  metadata errors refuse the whole bundle (`bundle.check` reports the same, as
+  `error`). Backends that do not take wiring (`plant`, `replay`, `null`) ignore
+  it. On activation the controller logs once what is unassigned (valves that can
+  never be energized, sensors reading invalid, valves without coil sense, a
+  missing `armLine` or `deadmanLine`). The wiring is part of what an activation
+  while ARMED may not change, so a wiring edit needs a disarm; the controller
+  rebuilds its module tasks only when the wiring really differs, so a bundle
+  that changes only a script does not interrupt the inputs. Telemetry gains an
+  additive `io: {modules: [{id, role, product, slot, device, state, detail,
+  rateHz, reads, restarts}]}` from a backend that reports per-module state.
 - **Scripts are checked on activation and the whole bundle is refused on any
   error.** The reply is `{ok: false, error, diagnostics: [{file, line, col,
   message, severity}]}`; warnings are in `diagnostics` too and do not refuse. The

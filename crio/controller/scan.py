@@ -13,12 +13,12 @@
 
 THE BOUNDARY WITH COMMS
     The scan never touches a socket. It reads requests from `inbox`, a
-    queue.Queue the link fills, and writes through an `outbox` object with
-    three non-blocking methods: reply(conn, msg), event(msg) and
-    telemetry(frame). In the target design the comms side is a separate
-    process; here it is a thread, but this is the whole interface between the
-    two, so changing that is a change to link.py and to what `inbox` and
-    `outbox` are, not to the scan.
+    queue.Queue the comms side fills, and writes through an `outbox` object
+    with three non-blocking methods: reply(conn, msg), event(msg) and
+    telemetry(frame). The comms side is a separate process (`--comms process`)
+    or threads of this one (`--comms thread`); this is the whole interface
+    between the two (comms.py), and `conn` is opaque to the scan. What goes
+    through it is plain Python structures: encoding is the comms side's job.
 
 THE SCAN MEASURES ITSELF
     Period, jitter, the longest scan and the number of overruns go in every
@@ -96,7 +96,7 @@ class ScanTimer(object):
 class Scan(object):
     def __init__(self, io, stand, inbox, outbox, hz=100, telemetry_hz=50,
                  link_info=None, clock=time.monotonic, wall=time.time,
-                 sleep=time.sleep, node="gse", blackbox=None):
+                 sleep=time.sleep, node="gse", blackbox=None, gc_policy=None, rt_info=None):
         self.io = io
         self.stand = stand
         self.inbox = inbox
@@ -111,6 +111,18 @@ class Scan(object):
         self.sleep = sleep
         self.node = node
         self.blackbox = blackbox
+        # Real-time setup (rt.py): the cyclic-GC policy, run between scans
+        # while the stand is idle, and the static state reported in telemetry.
+        self.gc_policy = gc_policy
+        self.rt_info = rt_info
+        # Callable -> [(level, message)] of what happened to the comms side
+        # itself (a restarted process); logged here, on the scan thread.
+        self.comms_notes = None
+        # Where this scan was scheduled to start (set by run()), for benchmarks.
+        self.scheduled = None
+        # Optional callable(start, work_s, scheduled) after every scan: the
+        # benchmark's recorder. None in service.
+        self.observer = None
         self.timer = ScanTimer(self.hz)
         self.inputs = None
         self.seq = 0
@@ -132,6 +144,15 @@ class Scan(object):
 
     def phase_inputs(self):
         self.inputs = self.io.read_inputs()
+        notes = getattr(self.io, "drain_notes", None)
+        if notes is not None:
+            # A real backend's module trouble (missing, read failed, recovered)
+            # reaches the event log from here, on the scan thread.
+            for level, message in notes():
+                self.stand.log(level, message, "io")
+        if self.comms_notes is not None:
+            for level, message in self.comms_notes():
+                self.stand.log(level, message, "comms")
 
     def phase_safety(self):
         """Link watchdog and stand-wide trips. (The hardware dead-man toggle
@@ -181,6 +202,9 @@ class Scan(object):
             self.outbox.event(self.frame("state"))
         if self._scan_no % self.publish_every == 0:
             self.outbox.telemetry(self.frame())
+        tick = getattr(self.outbox, "tick", None)
+        if tick is not None:
+            tick()          # a comms process is told the hello status when it changes
 
     # ------------------------------------------------------------- frames ----
 
@@ -194,12 +218,15 @@ class Scan(object):
         inp = self.inputs
         st = self.stand
         info = self.link_info()
+        scan = self.timer.stats()
+        if self.rt_info is not None:
+            scan["rt"] = self.rt_info()       # additive: real-time setup and GC state
         frame = {
             "ev": ev,
             "seq": self.seq,
             "t": self.now,
             "time": self.wall(),
-            "scan": self.timer.stats(),
+            "scan": scan,
             "bundleHash": st.bundle_hash,
             "armed": st.armed,
             "abort": {"active": st.aborted, "reason": st.abort_reason},
@@ -210,9 +237,15 @@ class Scan(object):
             "blocks": st.blocks_frame(self.now),
             "link": {"hbAgeMs": info.get("hbAgeMs"), "droppedFrames": info.get("droppedFrames", 0)},
         }
+        if "comms" in info:
+            frame["link"]["comms"] = info["comms"]      # additive: the comms process's own counters
         frame.update(st.engine.frame(self.now))
         if self.blackbox is not None:
             frame["blackbox"] = self.blackbox.status()
+        modules = getattr(self.io, "module_states", None)
+        if modules is not None:
+            # Per-module state of a real I/O backend (daqmx). Additive.
+            frame["io"] = {"modules": modules()}
         if inp and inp.extra:
             # Backend extras (the plant's hand valves and regulators). Not in
             # PROTOCOL.md; additive, and a client that does not know a field
@@ -261,7 +294,13 @@ class Scan(object):
         if self._scan_no % self.publish_every == 0:
             self.seq += 1
         self._scan_no += 1
-        self.timer.end(self.clock())
+        work = self.timer.end(self.clock())
+        if self.observer is not None:
+            self.observer(start, work, self.scheduled)
+        if self.gc_policy is not None:
+            # Between scans, never during one. Only when nothing can be
+            # steered: disarmed and no sequence running.
+            self.gc_policy.maybe_collect(not self.stand.armed and self.stand.engine.active is None)
 
     def run(self, stop):
         """Scan until `stop` (a threading.Event) is set.
@@ -273,6 +312,7 @@ class Scan(object):
         """
         deadline = self.clock()
         while not stop.is_set():
+            self.scheduled = deadline
             self.scan_once()
             deadline += self.period
             now = self.clock()

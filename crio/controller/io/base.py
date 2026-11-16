@@ -92,6 +92,40 @@ class IOBackend(object):
         """
         return {"valves": [], "sensors": []}
 
+    # ------------------------------------------------------------ wiring ----
+    # Only a backend that drives real channels cares about these; the others
+    # (plant, replay, null) inherit the answers that change nothing.
+
+    def valve_wired(self, valve_id):
+        """Whether this valve has an output channel at all. The stand's gate
+        refuses any command that would ENERGIZE a valve this says False for:
+        a coil with no line can never be powered, and a command that claims to
+        power it would be a lie. De-energizing is never refused."""
+        return True
+
+    def arm_unavailable(self):
+        """None, or why this backend cannot drive the ARM relay (the stand then
+        refuses to ARM: software 'armed' with no relay behind it is a lie)."""
+        return None
+
+    def check_wiring(self, wiring, valve_ids, sensor_ids):
+        """Bundle `wiring` (PROTOCOL 6) against this backend, without applying
+        it. Returns None if acceptable, else why not (the bundle is refused)."""
+        return None
+
+    def apply_wiring(self, wiring, valves, sensors):
+        """A bundle was activated. `wiring` is its wiring section (None if it
+        had none: keep what you have), `valves` the stand's Valve table
+        (id -> Valve, for polarity) and `sensors` its sensor ids. Returns a
+        list of plain-language notes for the log (what is unassigned).
+        Called on the scan thread: must not block."""
+        return []
+
+    def drain_notes(self):
+        """[(level, message)] the backend wants in the event log (a module
+        went missing, a read failed). Called by the scan, once per pass."""
+        return []
+
     def start(self):
         """Open the backend. May raise if it cannot come up."""
 

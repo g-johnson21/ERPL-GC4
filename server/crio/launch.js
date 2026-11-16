@@ -13,6 +13,10 @@
  * Both take --crio-node (the node id the controller must report; default
  * "gse") and, for a controller that wants one, --crio-token or GC_CRIO_TOKEN.
  *
+ * `crio` also takes `--hardware-config=<file with a crio section>` (see
+ * config/hardware-crio.example.json): its wiring goes to the controller in the
+ * bundle (`wiring`, PROTOCOL 6), and the Config > Channels tab edits it.
+ *
  * The StandScript files are read from scripts/<stand name lowercased>/ (program-store.js);
  * `--scripts=<dir>` or `meta.scriptsDir` in the stand config names another folder.
  *
@@ -29,7 +33,7 @@ import { ProgramStore, scriptsDirFor } from './program-store.js';
 /**
  * @returns {Promise<{ stand: RemoteStandController, close: () => Promise<void>, kill: () => void }>}
  */
-export async function createCrioStand({ driverName, configStore, args, root, onEvent = () => {} }) {
+export async function createCrioStand({ driverName, configStore, args, root, hardwareStore = null, onEvent = () => {} }) {
   const node = String(args['crio-node'] ?? 'gse');
   const token = args['crio-token'] ?? process.env.GC_CRIO_TOKEN;
   const cfg = configStore.get();
@@ -77,7 +81,10 @@ export async function createCrioStand({ driverName, configStore, args, root, onE
     root, standName: cfg.meta?.standName, override: (args.scripts && args.scripts !== true ? args.scripts : null) ?? cfg.meta?.scriptsDir,
   });
   const programStore = new ProgramStore(scriptsDir);
-  const stand = new RemoteStandController(configStore, [spec], root, { driverName, programStore, root });
+  // --driver=crio sends the controller its wiring in the bundle; crio-sim has
+  // no wiring (the plant is the wiring) and sends none.
+  const wiring = driverName === 'crio' && hardwareStore?.kind === 'crio' ? () => hardwareStore.crio : null;
+  const stand = new RemoteStandController(configStore, [spec], root, { driverName, programStore, root, wiring });
 
   return {
     stand,

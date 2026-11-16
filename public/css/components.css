@@ -3534,3 +3534,31 @@ body.ch-dragging, body.ch-dragging * { cursor: grabbing !important; user-select:
 
 /* The hold point's PROCEED in the sidebar's running-sequence block. */
 .seq-running #sr-proceed { margin-bottom: 6px; }
+
+/* --- cRIO channel editor (crio-channel-editor.js) --- */
+.ch-editor.crio .crio-panel { display: flex; flex-direction: column; gap: 10px; }
+.crio-problems { border: 1px solid var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); border-radius: var(--radius); padding: 8px 12px; font-size: var(--fs-sm); }
+.crio-problems ul { margin: 4px 0 0; padding-left: 18px; }
+.crio-table { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.crio-head, .crio-row { display: grid; align-items: start; gap: 10px; padding: 8px 12px; }
+.crio-head { font-size: var(--fs-xs); color: var(--text-faint); letter-spacing: .04em; text-transform: uppercase; border-bottom: 1px solid var(--border); }
+.crio-row + .crio-row { border-top: 1px solid var(--border); }
+.crio-table.sensors .crio-head, .crio-table.sensors .crio-row { grid-template-columns: minmax(130px, .9fr) minmax(170px, 1.3fr) 150px minmax(240px, 2.6fr) 96px; }
+.crio-table.valves .crio-head, .crio-table.valves .crio-row { grid-template-columns: minmax(150px, 1.2fr) 180px 180px 110px 150px; }
+.crio-table.modules .crio-head, .crio-table.modules .crio-row { grid-template-columns: minmax(150px, 1fr) 190px minmax(200px, 1.2fr) minmax(220px, 2fr); }
+.crio-id { display: flex; flex-direction: column; min-width: 0; }
+.crio-id small { color: var(--text-faint); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crio-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.crio-meta .ch-field { width: 120px; }
+.crio-faint { color: var(--text-faint); font-size: var(--fs-sm); }
+.crio-row select, .crio-row input { width: 100%; min-width: 0; }
+.crio-row select.unassigned { color: var(--warn); border-color: var(--warn); }
+.crio-status { font-size: var(--fs-xs); padding: 2px 8px; border-radius: 999px; justify-self: start; white-space: nowrap; }
+.crio-status.ok { color: var(--ok); background: var(--ok-bg); }
+.crio-status.unassigned { color: var(--warn); background: var(--warn-bg); }
+.crio-special { display: grid; grid-template-columns: repeat(2, minmax(0, 340px)); gap: 12px; }
+@media (max-width: 900px) {
+  .crio-table .crio-head { display: none; }
+  .crio-table .crio-row { grid-template-columns: 1fr !important; }
+  .crio-special { grid-template-columns: 1fr; }
+}

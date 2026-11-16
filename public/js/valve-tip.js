@@ -72,6 +72,11 @@ function update() {
           + 'so none is shown. Disable the controller to command it by hand.',
       })
     );
+  } else if (v.unknown) {
+    tip.append(
+      el('div.vt-head', {}, el('b', { text: 'UNKNOWN' })),
+      el('div.vt-sub', { text: `Its controller is not connected. The last state it reported was ${v.state === 'open' ? 'OPEN' : 'CLOSED'}; that is not current.` })
+    );
   } else {
     const age = bus.sinceServer(v.at);
     const label = v.state === 'open' ? 'OPEN' : 'CLOSED';

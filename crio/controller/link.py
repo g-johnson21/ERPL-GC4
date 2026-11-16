@@ -12,8 +12,9 @@ WHAT RUNS WHERE
     the scan, however slow or dead the peer is.
 
     In ARCHITECTURE section 4.2 this side is a separate, normal-priority
-    PROCESS. It is a thread here for Phase 1; the inbox/outbox boundary above
-    is what would turn into a pair of pipes.
+    PROCESS (comms.py: `--comms process`). With `--comms thread` it is threads
+    of the scan's own process. Link is the same code either way; comms.py
+    gives it a pipe to the scan process instead of a queue and an outbox.
 
 PER-CONNECTION QUEUES
     Replies, log events and state events go in an unbounded-in-practice
@@ -49,6 +50,20 @@ HB_ALIVE_S = 2.0
 
 def encode(msg):
     return (json.dumps(msg, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+
+
+def direct_reply(rid, op, fn, args):
+    """Run a direct op and build its reply. A backend bug must not kill the
+    caller: it becomes an ok:false reply."""
+    try:
+        ok, err, extra = fn(args if isinstance(args, dict) else {})
+    except Exception as exc:
+        ok, err, extra = False, "%s failed: %s" % (op, exc), {}
+    reply = {"re": rid, "ok": bool(ok)}
+    if not ok:
+        reply["error"] = err
+    reply.update(extra or {})
+    return reply
 
 
 def _json_safe(msg):
@@ -124,7 +139,8 @@ class Conn(object):
 
 class Link(object):
     def __init__(self, inbox, node, stand_name="", caps=(), host="127.0.0.1", port=7400,
-                 token=None, status=None, direct_ops=None, clock=time.monotonic, wall=time.time):
+                 token=None, status=None, direct_ops=None, clock=time.monotonic, wall=time.time,
+                 worker_ops=(), on_change=None, first_id=1, bind_retry_s=0.0):
         """
         inbox       queue.Queue the scan reads (conn, msg) pairs from
         node        this controller's node id, returned in hello
@@ -142,13 +158,16 @@ class Link(object):
         self.token = token
         self.status = status or (lambda: {})
         self.direct_ops = dict(direct_ops or {})
+        self.worker_ops = frozenset(worker_ops)
+        self.on_change = on_change
+        self.bind_retry_s = bind_retry_s
         self.clock = clock
         self.wall = wall
         self.started = clock()
 
         self._lock = threading.Lock()
         self._conns = {}
-        self._next_id = 1
+        self._next_id = first_id
         self._commander = None
         self._hb_last = None            # monotonic time of the commander's last hb/hello
         self._dropped_closed = 0        # drops from connections that have since closed
@@ -159,9 +178,18 @@ class Link(object):
     # ------------------------------------------------------------ server ----
 
     def start(self):
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind((self.host, self.port))
+        deadline = self.clock() + self.bind_retry_s
+        while True:
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                srv.bind((self.host, self.port))
+                break
+            except OSError:
+                srv.close()
+                if self.clock() >= deadline:
+                    raise
+                time.sleep(0.1)
         srv.listen(8)
         self._server = srv
         self.port = srv.getsockname()[1]
@@ -204,9 +232,23 @@ class Link(object):
         with self._lock:
             if self._conns.pop(conn.id, None) is not None:
                 self._dropped_closed += conn.dropped
-            if self._commander is conn:
+            was_commander = self._commander is conn
+            if was_commander:
                 self._commander = None
                 self._hb_last = None
+        if was_commander:
+            self._changed()
+
+    def _changed(self):
+        if self.on_change is not None:
+            try:
+                self.on_change()
+            except Exception:
+                pass
+
+    def conn(self, cid):
+        with self._lock:
+            return self._conns.get(cid)
 
     # ------------------------------------------------------------ writer ----
 
@@ -283,6 +325,7 @@ class Link(object):
             # No reply. Only the commander's heartbeat feeds the watchdog.
             if conn is self._commander:
                 self._hb_last = self.clock()
+                self._changed()
             return
         if conn.role != "commander":
             conn.put_reliable({"re": rid, "ok": False,
@@ -291,15 +334,10 @@ class Link(object):
 
         args = msg.get("args")
         if op in self.direct_ops:
-            try:
-                ok, err, extra = self.direct_ops[op](args if isinstance(args, dict) else {})
-            except Exception as exc:    # a backend bug must not kill the reader
-                ok, err, extra = False, "%s failed: %s" % (op, exc), {}
-            reply = {"re": rid, "ok": bool(ok)}
-            if not ok:
-                reply["error"] = err
-            reply.update(extra or {})
-            conn.put_reliable(reply)
+            conn.put_reliable(direct_reply(rid, op, self.direct_ops[op], args))
+            return
+        if op in self.worker_ops:
+            self.inbox.put_worker((conn, msg))
             return
 
         # Everything else is the scan's business, including telling the client
@@ -340,28 +378,30 @@ class Link(object):
             conn.client = args.get("client")
         if stale is not None:
             stale.close()
+        if role == "commander":
+            self._changed()
 
         st = self.status() or {}
-        conn.put_reliable({
-            "re": rid, "ok": True,
-            "result": {
-                "proto": PROTO,
-                "controller": __version__,
-                "stand": self.stand_name,
-                "node": self.node,
-                "caps": list(self.caps),
-                "bundleHash": st.get("bundleHash"),
-                # "active" or "previous" when it booted from its own disk; null
-                # when the configuration (if any) came from GC this session.
-                "bundleSource": st.get("bundleSource"),
-                "armed": bool(st.get("armed", False)),
-                "aborted": bool(st.get("aborted", False)),
-                "sequence": st.get("sequence"),
-                "uptimeS": round(self.clock() - self.started, 1),
-                "time": self.wall(),
-                "role": role,
-            },
-        })
+        result = {
+            "proto": PROTO,
+            "controller": __version__,
+            "stand": self.stand_name,
+            "node": self.node,
+            "caps": list(self.caps),
+            "bundleHash": st.get("bundleHash"),
+            # "active" or "previous" when it booted from its own disk; null
+            # when the configuration (if any) came from GC this session.
+            "bundleSource": st.get("bundleSource"),
+            "armed": bool(st.get("armed", False)),
+            "aborted": bool(st.get("aborted", False)),
+            "sequence": st.get("sequence"),
+            "uptimeS": round(self.clock() - self.started, 1),
+            "time": self.wall(),
+            "role": role,
+        }
+        if st.get("rt") is not None:
+            result["rt"] = st["rt"]          # additive: real-time setup state
+        conn.put_reliable({"re": rid, "ok": True, "result": result})
         # Ask the scan to send this connection the current state straight away.
         self.inbox.put((conn, {"op": "_hello"}))
 

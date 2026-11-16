@@ -41,6 +41,55 @@ def _safe_name(name):
     return name
 
 
+class LogFiles(object):
+    """The read side: log.list and log.fetch over a log directory. Touches
+    only the directory, so the comms process can answer them without the
+    black box (`current` names the file being written, for the `open` flag)."""
+
+    def __init__(self, directory, current=lambda: None):
+        self.directory = directory
+        self.current = current
+
+    def op_list(self, args):
+        """log.list -> {files: [{name, bytes, mtime}]}, newest first."""
+        try:
+            names = [n for n in os.listdir(self.directory) if _safe_name(n)]
+        except OSError as exc:
+            return False, str(exc), {}
+        files = []
+        for n in names:
+            try:
+                st = os.stat(os.path.join(self.directory, n))
+            except OSError:
+                continue
+            files.append({"name": n, "bytes": st.st_size, "mtime": st.st_mtime, "open": n == self.current()})
+        files.sort(key=lambda x: x["name"], reverse=True)
+        return True, None, {"files": files}
+
+    def op_fetch(self, args):
+        """log.fetch {name, offset, length} -> {data, offset, eof, bytes}."""
+        name = _safe_name(args.get("name"))
+        if name is None:
+            return False, "log.fetch needs the name of a black-box file", {}
+        try:
+            offset = max(0, int(args.get("offset") or 0))
+            length = max(1, min(MAX_FETCH, int(args.get("length") or MAX_FETCH)))
+            path = os.path.join(self.directory, name)
+            size = os.path.getsize(path)
+            with open(path, "rb") as f:
+                f.seek(offset)
+                data = f.read(length)
+        except FileNotFoundError:
+            # Said the same on every OS: GC turns it into a 404.
+            return False, "no such black-box file: %s" % name, {}
+        except (OSError, ValueError, TypeError) as exc:
+            return False, str(exc), {}
+        # The file is ASCII CSV apart from event text; latin-1 round-trips
+        # every byte, so a chunk boundary can never split a character.
+        return True, None, {"data": data.decode("latin-1"), "offset": offset,
+                            "bytes": size, "eof": offset + len(data) >= size}
+
+
 class BlackBox(object):
     def __init__(self, directory, clock=time.monotonic):
         self.directory = directory
@@ -163,40 +212,7 @@ class BlackBox(object):
         return {"file": self.file, "rows": self.rows, "dropped": self.dropped, "error": self.error}
 
     def op_list(self, args):
-        """log.list -> {files: [{name, bytes, mtime}]}, newest first."""
-        try:
-            names = [n for n in os.listdir(self.directory) if _safe_name(n)]
-        except OSError as exc:
-            return False, str(exc), {}
-        files = []
-        for n in names:
-            try:
-                st = os.stat(os.path.join(self.directory, n))
-            except OSError:
-                continue
-            files.append({"name": n, "bytes": st.st_size, "mtime": st.st_mtime, "open": n == self.file})
-        files.sort(key=lambda x: x["name"], reverse=True)
-        return True, None, {"files": files}
+        return LogFiles(self.directory, lambda: self.file).op_list(args)
 
     def op_fetch(self, args):
-        """log.fetch {name, offset, length} -> {data, offset, eof, bytes}."""
-        name = _safe_name(args.get("name"))
-        if name is None:
-            return False, "log.fetch needs the name of a black-box file", {}
-        try:
-            offset = max(0, int(args.get("offset") or 0))
-            length = max(1, min(MAX_FETCH, int(args.get("length") or MAX_FETCH)))
-            path = os.path.join(self.directory, name)
-            size = os.path.getsize(path)
-            with open(path, "rb") as f:
-                f.seek(offset)
-                data = f.read(length)
-        except FileNotFoundError:
-            # Said the same on every OS: GC turns it into a 404.
-            return False, "no such black-box file: %s" % name, {}
-        except (OSError, ValueError, TypeError) as exc:
-            return False, str(exc), {}
-        # The file is ASCII CSV apart from event text; latin-1 round-trips
-        # every byte, so a chunk boundary can never split a character.
-        return True, None, {"data": data.decode("latin-1"), "offset": offset,
-                            "bytes": size, "eof": offset + len(data) >= size}
+        return LogFiles(self.directory).op_fetch(args)

@@ -22,8 +22,8 @@ the NI cDAQ + PANDA board onto one NI CompactRIO. Companion documents:
 | Where it is written and operated from | The GC computer: edit, check, upload, start, stop, tune, watch |
 | cRIO program language | Python on NI Linux Real-Time. No LabVIEW |
 | Control loop rate | 100–200 Hz scan |
-| Valve drive | A cRIO digital output card switches relays; the relays switch the solenoids |
-| Valve feedback | A cRIO analog input card measures coil current on every channel |
+| Valve drive | A cRIO NI-9476 digital output module switches relays; the relays switch the solenoids |
+| Valve feedback | A cRIO NI-9205 analog input module measures the voltage across a 100 mOhm shunt in each coil circuit |
 | Beyond one cRIO | The design must extend to a cRIO for the ground support equipment working alongside the team's own avionics stack on the launch vehicle. See §7 |
 
 ## 1. The change in one picture
@@ -77,30 +77,39 @@ The GC computer becomes an operator station. It can ask; the cRIO decides.
 
 ### 3.1 Module plan
 
-The four acquisition modules move from the cDAQ chassis into the cRIO.
+The acquisition modules move from the cDAQ chassis into the cRIO, joined by the
+output and coil-sense modules. The team has chosen these seven:
 
-| Slot use | Module | Channels | Note |
+| Role (wiring id) | Module | Channels | Note |
 |---|---|---|---|
-| Pressure, 4–20 mA | NI 9208 | 16 | As today |
-| Load cells | NI 9237 | 4 | As today |
-| Thermocouples | NI 9211 x2 | 8 | As today. Slow, and two slots; see open decisions |
-| Valves and igniter | digital output card, driving relays | 16 minimum (MOE has 16 valves, Draco 11) | The relays carry the coil current, not the card |
-| Coil current feedback | analog input card | one per output channel | Replaces the PANDA's current sense |
+| Relays (`relays`) | NI 9476 | 32 digital outputs (24 V sourcing) | Drives the relays that switch the solenoids and the igniter; one line drives the ARM relay and one is proposed as the dead-man toggle. The relays carry the coil current, not the module |
+| Coil current (`coilSense`) | NI 9205 | 16 differential inputs | Measures the voltage across a 100 mOhm shunt in each coil circuit (amps = volts / 0.1) |
+| Pressure, 4–20 mA (`pt`) | NI 9208 | 16 | As today |
+| Fast pressure (`ptFast`) | NI 9208 | 16, a couple used | A second 9208 that carries only the bang-bang regulator PTs, so that with so few channels it samples faster |
+| Thermocouples (`tc`, two modules) | NI 9211 x2 | 8 | As today. Slow, and two slots; see open decisions |
+| Load cells (`lc`) | NI 9237 | 4 | As today |
 
-That is six slots, so the controller needs an 8-slot chassis (for example a
-cRIO-9045 or 9056). A 4-slot unit does not fit this plan without swapping the
-two 9211s for one denser thermocouple module.
+That is seven modules, so the controller needs an **8-slot chassis**. A 4-slot
+unit does not fit, and a 6-slot unit is one short. Slot numbers and which
+channel each sensor and valve uses are not decided: the wiring file (§3.4)
+carries them, every one may be left unassigned, and filling them in is a
+configuration task.
 
 ### 3.2 What replaces the PANDA
 
 The PANDA retires completely. Nothing in the new system speaks its protocol.
 
-1. **Coil drive.** The digital output card switches a relay per channel and the
-   relay switches the solenoid. The card only has to drive relay coils, so its
+1. **Coil drive.** The NI 9476 switches a relay per valve and the relay
+   switches the solenoid. The module only has to drive relay coils, so its
    per-channel current rating is not the limit; the relay contacts are. The
-   relay's de-energized contact must leave the solenoid de-energized.
-2. **Valve feedback.** The analog input card measures the current in each
-   solenoid circuit. The controller turns that into, per valve: the current in
+   relay's de-energized contact must leave the solenoid de-energized. The
+   controller writes one line per wired valve, every scan, from
+   `Valve.energized(state)` (so a normally-open valve's line is high to close
+   it). A valve with no line assigned in the wiring can never be energized: the
+   command gate refuses any command that would power it, and says why.
+2. **Valve feedback.** The NI 9205 measures the voltage across a 100 mOhm
+   shunt in each solenoid circuit (differential, ±1 V range by default; amps =
+   volts / 0.1). The controller turns that into, per valve: the current in
    amps, whether the coil counts as energized (above a per-channel threshold),
    and whether that agrees with what was commanded. A disagreement that lasts
    longer than a settling time is a **feedback fault** on that valve. It is
@@ -109,10 +118,15 @@ The PANDA retires completely. Nothing in the new system speaks its protocol.
    the controller every scan, so a relay that failed to pull in or a welded
    contact is caught whether or not GC is connected.
 3. **Arm relay.** The PANDA has a physical arm latch. Keep a physical arm relay
-   on valve bus power, driven by one cRIO output, in series with the key switch
-   and e-stop.
+   on valve bus power, driven by one NI 9476 line (`armLine` in the wiring), in
+   series with the key switch and e-stop. The controller refuses to ARM while
+   `armLine` is unassigned or the NI 9476 is not working, and while the ARM
+   line is low it drives every valve line low as well.
 4. **Dead-man on valve power.** See §6.3. This is the replacement for the
    PANDA's own watchdog and it must not depend on any software on the cRIO.
+   One NI 9476 line (`deadmanLine`) is proposed as the toggle; the controller
+   flips it once per scan from the same output image, so a stalled scan or a
+   stuck write stops the toggle on the wire.
 5. **Igniter.** Its own output channel, its own relay, in series with the arm
    key. Never shared with a valve module's common supply.
 
@@ -124,15 +138,62 @@ valves) and it becomes load-bearing: removing valve bus power is then always the
 same as SAFE ALL, and it is the only safing action that works with the cRIO
 dead. The controller refuses to load a config where a valve's `safeState`
 disagrees with its `normallyOpen` wiring, unless that valve is explicitly marked
-as an accepted exception. (Not built yet; what is built is that the gate treats
-a command as energizing by `Valve.energized(state)`, which honours
-`normallyOpen`, so a safe-open vent that is not marked `normallyOpen` could not
-be safed while disarmed.)
+as an accepted exception. This is built, in the controller's `configure()`: a
+bundle in which a valve's `safeState` is not its de-energized state (`open`
+means `normallyOpen: true`, `closed` means not) is refused, and the error names
+each such valve. A valve opts out with `"safeStateException": true` and a
+required `"safeStateExceptionReason"` string; it is accepted, and an error-level
+log line names it and the reason at every activation. Legacy drivers never see
+this. The gate also treats a command as energizing by `Valve.energized(state)`,
+which honours `normallyOpen`.
+
+### 3.4 The wiring file, and questions for the hardware team
+
+The `crio` section of a hardware file (`config/hardware-crio.example.json` is the
+template; PROTOCOL §6.1 says how it reaches the controller) names the modules
+(id, role, product, slot or null), then for every sensor its module and
+channel plus the metadata the cDAQ wiring carries (PT `maxPsi`/`zeroMa`, TC
+`type`/`offset`, load-cell calibration and excitation), for every valve its relay
+line, its NI 9205 coil-sense channel and shunt (default 0.1 ohm), and the ARM and
+dead-man lines. Every assignment may be null. The controller runs on what is
+filled in and says what is not: unassigned sensors read invalid with the reason,
+and unwired valves cannot be energized. `io/daqmx.py` builds one DAQmx task per
+module from it; the Config > Channels tab edits it on `--driver=crio`.
+
+Questions for the hardware team (nothing below has been guessed; the code runs
+with each left open):
+
+1. Where is each shunt: in the high side of the coil supply or in the return? A
+   high-side shunt puts the coil supply voltage (24 V?) on the NI 9205 as common
+   mode, and its inputs tolerate about ±10 V. This decides whether the
+   differential inputs are usable as wired.
+2. What polarity does each shunt voltage have when the coil conducts? A reversed
+   shunt reads negative and the "energized" threshold never trips; there is no
+   per-channel sign option yet.
+3. What is the supply voltage and the largest coil or inrush current (0.7)? The
+   9205 range is ±1 V (10 A across 0.1 ohm); ±0.2 V resolves finer but rails at
+   2 A.
+4. Which line of the NI 9476 is the ARM relay, which is the dead-man, and which
+   line is each valve and the igniter? Is the ARM relay's coil fed from a line
+   of the same module that it powers the other relays from?
+5. What do the NI 9476 lines do when the task is closed, when the controller
+   process dies and when the chassis loses power (0.9)? The controller drives
+   every line low before closing the task, but a crash is not a close.
+6. Which NI 9208 is which (slot)? Both are the same model, so the controller
+   cannot tell them apart without a slot. Likewise the two NI 9211s.
+7. Which chassis is it (0.1)? An 8-slot model is needed; the DAQmx device names
+   on the target (`cRIO1Mod3`?) are assumed and unverified.
+8. Which sensors are the bang-bang regulator PTs that go on the fast NI 9208
+   (`stand.json` has PT4 for the oxidizer loop and PT14 for the fuel loop)?
+9. Which PTs need more than ~35 Hz? Only those should go on the fast NI 9208.
+   (A NI 9208 samples 500 S/s per card shared by its channels: 14 channels get
+   35.7 Hz each, 2 get 250 Hz each; MIGRATION_PLAN 0.5.)
 
 ## 4. The cRIO controller
 
 One Python program, kept in this repo under `crio/`, deployed to the cRIO over
-SSH. It depends on the standard library and `nidaqmx`, nothing else.
+SSH. It depends on the standard library and the NI-DAQmx C library (used through
+`ctypes`, see 4.2), nothing else.
 
 ```
 crio/
@@ -189,6 +250,21 @@ those fresher. Phase 0 measures what each module can really deliver.
 
 ### 4.2 Python on a real-time target
 
+**The DAQmx binding is ctypes, not the `nidaqmx` package.** Measured on the
+club's cRIO-9047 (NI Linux RT 11.6, Python 3.12.13, NI-DAQmx C runtime 26.5): the
+`nidaqmx` Python package and numpy are not installed and the cRIO has no
+internet, but the C library loads from Python as `ctypes.CDLL("libnidaqmx.so.1")`
+and enumeration, task creation, reads and a digital-output write all worked. So
+`controller/io/daqmx_c.py` binds just the functions the backend needs (declared
+`argtypes` and `restype`, errors raised with their code and the driver's extended
+text, constants taken from `NIDAQmx.h`), the controller stays standard-library
+only on the target, and nothing has to be installed on the cRIO. Arrays are
+ctypes arrays. DAQmx device names come from enumeration (`cRIO1` for the
+chassis, `Mod1`..`Mod7` for the modules, each with a product type such as
+`NI 9205 (DSUB)` and a slot), never from a prefix. A task that DAQmx cannot
+reserve (-200022 was seen once on the relay module) is retried with back-off and
+the module counts as failed meanwhile, so ARM is refused.
+
 Python is not a hard real-time language. The design makes that acceptable
 rather than pretending otherwise:
 
@@ -202,6 +278,38 @@ rather than pretending otherwise:
   it, the scan loop is the one piece that would be rewritten in C++, behind the
   same I/O interface and the same protocol. GC and the scripts would not change.
 - The dead-man in §6.3 covers the case where the controller stalls anyway.
+
+**As built** (`controller/comms.py`, `controller/rt.py`, `controller/bench.py`):
+
+- `--comms process` runs the TCP server (`link.py`) in a child started with
+  `multiprocessing` (spawn). The scan keeps the stand, the scan loop, the I/O
+  and the black box. Two one-way pipes carry pickled plain structures; JSON is
+  encoded in the child. The scan never blocks on them: telemetry is latest-wins
+  and counted when dropped, replies and events go in a bounded queue (2000), and
+  a child that stops reading past it is killed and restarted. Why the
+  scan-side cost is small, where each direct op runs, and the restart policy
+  are in the header of `comms.py`. If the child dies the scan keeps running
+  and writing outputs, the link-loss policy takes over because heartbeats stop,
+  the death is logged (black box included), and the child is restarted after a
+  back-off. The child exits when the parent does, however it ends. `process` is
+  the default; `--comms thread` (or `CRIO_COMMS=thread`) keeps the old layout.
+- On Linux the scan thread asks for `SCHED_FIFO` (`--rt-priority`, default 40:
+  above all normal threads, below the 50 of the kernel's interrupt threads),
+  calls `mlockall(MCL_CURRENT | MCL_FUTURE)`, and turns the cyclic GC off after
+  a start-up collect and `gc.freeze()`. An explicit `gc.collect()` runs only
+  while disarmed with no sequence running, at most every 30 s (`--gc-interval`),
+  between scans; its duration is in telemetry. Each step logs success or the
+  reason it failed and is reported in `hello.rt` and telemetry `scan.rt`.
+  Elsewhere, and with `--no-rt`, these are reported no-ops. The real-time call
+  is made after every other thread exists, so only the scan thread has the
+  priority.
+- **Unverified on the cRIO:** that `SCHED_FIFO` and `mlockall` are permitted
+  for the user the controller runs as (they need root or `CAP_SYS_NICE` and
+  an unlimited `RLIMIT_MEMLOCK`); that priority 40 is right next to NI's
+  threads; the jitter itself (all numbers so far are from a Windows laptop,
+  where none of the Linux steps apply); what `mlockall(MCL_FUTURE)` costs in RAM
+  with the thread stacks locked; and the scan with a real `daqmx` backend.
+  Task 0.6 measures these with `python -m controller.bench`.
 
 ### 4.3 The valve command gate
 
@@ -219,7 +327,7 @@ of `StandController.commandValve` and keeps its rules:
   controller says so. The controller drives the relay as an output of its own
   (`IOBackend.write_arm`), and the ABORT path can bypass ABORT and ownership but
   never this.
-- During ABORT only safe-direction commands are accepted.
+- ABORT drives every valve to its `abortState`: valves the abort sequence does not name immediately, valves it names on the sequence's own steps and timing (SCRIPTING 11). During ABORT only safe-direction commands are accepted.
 - A valve owned by a running regulator cannot be commanded by anyone else.
 - New: script `permit` rules (see SCRIPTING.md) can refuse a command with a
   stated reason.
@@ -354,7 +462,7 @@ Two recordings, for two purposes:
 ## 6. Safety model
 
 The existing model carries over: DISARMED / ARMED / ABORT, safe-direction
-commands always allowed, ABORT latched. What changes is where it is enforced and
+commands always allowed, ABORT latched (every valve to its `abortState`; the abort sequence only times the valves it names). What changes is where it is enforced and
 what happens when a layer fails.
 
 ### 6.1 Layers, from the valve outward

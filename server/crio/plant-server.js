@@ -45,9 +45,10 @@
  *         `sim` is the driver's simControls() block (hand valves and
  *         regulators) and is absent for a model that has none.
  *
- *   When the controller disconnects, the plant drives every valve to its safe
- *   state: de-energized outputs, which is what real hardware does when the
- *   thing steering it dies.
+ *   When the controller disconnects, the plant opens the ARM relay and drives
+ *   every valve to its safe state: de-energized outputs, which is what real
+ *   hardware does when the thing steering it dies (the dead-man relay drops).
+ *   Instantly here; the real relay takes time (docs/crio/fault-drills.md).
  */
 import net from 'node:net';
 
@@ -161,9 +162,13 @@ export class PlantServer {
     const gone = () => {
       if (this.client !== sock) return;
       this.client = null;
-      // Nothing is steering the outputs any more.
+      // Nothing is steering the outputs any more. On the real stand a dead controller stops
+      // toggling the dead-man output, the ARM relay drops and every coil loses power, so the
+      // relay opens here too: every valve goes to its DE-ENERGIZED position (which is its safe
+      // state for every valve the controller accepts a config for), not merely to its safeState.
+      this.arm = false;
       this.safeAll();
-      this.onEvent('controller disconnected from the plant — outputs driven to their safe state', 'warn');
+      this.onEvent('controller disconnected from the plant — ARM relay opened, outputs driven to their safe state', 'warn');
     };
     sock.on('close', gone);
   }

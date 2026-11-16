@@ -1,0 +1,3 @@
+# Drafts for the team safety review
+
+The files in this folder are DRAFT interlocks and trips written for the team safety review (see `docs/crio/interlock-review.md`). They are NOT uploaded: GC's program store reads only the top level of `scripts/moe/`, so nothing here is loaded in `crio-sim` or onto a cRIO. Adopting a file means reviewing it, then moving it up a level into `scripts/moe/` (and deciding what to do about the items in `example.py` that it overlaps). To check or replay the drafts together with `example.py`, use `python -m tools.replay_report --check-only --config ../config/moe.json --scripts ../scripts/moe --scripts ../scripts/moe/drafts` from `crio/`.

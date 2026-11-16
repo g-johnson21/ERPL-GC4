@@ -466,7 +466,7 @@ class BundleTests(unittest.TestCase):
         stand.ops["block.set"]({"id": "bb-ox", "setpoint": 600}, "op", clock())
         cfg = copy_cfg()
         cfg["valves"] = [v for v in cfg["valves"] if v["id"] != "SV-PURGE"]
-        cfg["valves"].append({"id": "SV-NEW", "safeState": "open"})
+        cfg["valves"].append({"id": "SV-NEW", "safeState": "open", "normallyOpen": True})
         self.assertTrue(self.activate(stand, clock, cfg)[0])
         self.assertEqual(stand.outputs["SV-VENT"], "open")
         self.assertNotIn("SV-PURGE", stand.outputs)

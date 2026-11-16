@@ -128,6 +128,9 @@ class Stand(object):
         # The I/O backend, for the two things that are its business and not
         # the stand's: zeroing a channel, and whether it measures coil current.
         self.io = io
+        # Called after a bundle changed what the backend wires up (main.py
+        # uses it to refresh the capability list advertised in hello).
+        self.io_changed = None
         # Where an activated bundle is kept across a restart (bundle.BundleStore).
         self.store = store
         self.feedback_cfg = dict(DEFAULT_FEEDBACK)
@@ -272,7 +275,33 @@ class Stand(object):
         ids = [v.id for v in valves]
         if len(set(ids)) != len(ids):
             return False, "bundle has duplicate valve ids"
+        # ARM is a physical relay: every disarm drops every valve to its
+        # de-energized position. A safeState that is not that position would go
+        # UNSAFE on each disarm and could never be safed without ARM.
+        bad, excepted = [], []
+        for raw in cfg["valves"]:
+            no = bool(raw.get("normallyOpen", False))
+            rest = "open" if no else "closed"
+            if raw.get("safeState", CLOSED) == rest:
+                continue
+            if raw.get("safeStateException") is True:
+                reason = raw.get("safeStateExceptionReason")
+                if isinstance(reason, str) and reason.strip():
+                    excepted.append((raw.get("id"), reason.strip()))
+                else:
+                    bad.append("%s (safeStateException needs a safeStateExceptionReason)" % raw.get("id"))
+                continue
+            bad.append("%s (safeState %s but %s: de-energized is %s)" % (
+                raw.get("id"), raw.get("safeState", CLOSED), "normallyOpen" if no else "not normallyOpen", rest))
+        if bad:
+            return False, ("safeState must be the de-energized state (ARCHITECTURE 3.3); fix normallyOpen or safeState, "
+                           "or mark an accepted exception with safeStateException and safeStateExceptionReason: "
+                           + "; ".join(bad))
         sensors = set(s if isinstance(s, str) else s.get("id") for s in (cfg.get("sensors") or []))
+        if wiring is not None and self.io is not None:
+            why = self.io.check_wiring(wiring, ids, sorted(sensors))
+            if why:
+                return False, "wiring refused: %s" % why
 
         link_loss = dict(DEFAULT_LINK_LOSS)
         for key, value in (safety.get("linkLoss") or {}).items():
@@ -349,6 +378,16 @@ class Stand(object):
         self.nonseq_digest = digest
         self.engine.load(result, self.saved_params())
         self.changed = True
+        if self.io is not None:
+            # The backend learns the valve table (polarity) and, when the bundle
+            # carries one, the wiring. What it says is unassigned is logged ONCE here.
+            for note in self.io.apply_wiring(wiring, self.valves, sorted(self.sensors)) or []:
+                self.log("warn", "wiring: " + note, "bundle")
+            if self.io_changed is not None:
+                self.io_changed()
+        for vid, reason in excepted:
+            self.log("error", "SAFE STATE EXCEPTION: %s safeState is NOT its de-energized state, so every disarm "
+                     "drives it away from safe. Accepted because: %s" % (vid, reason), "bundle")
         loose = [v["id"] for v in cfg["valves"] if v.get("requiresArm") is False]
         if not require_arm or loose:
             self.log("warn", "config says %s may move while DISARMED; the hardware will not allow it: the ARM relay "
@@ -450,6 +489,12 @@ class Stand(object):
         if not res[0]:
             extra["error"] = res[1]
             return True, None, extra
+        if bundle.get("wiring") is not None and self.io is not None:
+            why = self.io.check_wiring(bundle["wiring"], [v.get("id") for v in stand_cfg.get("valves") or []],
+                                       [s if isinstance(s, str) else s.get("id") for s in stand_cfg.get("sensors") or []])
+            if why:
+                extra["error"] = "wiring refused: %s" % why
+                return True, None, extra
         extra["valid"] = True
         extra["summary"] = result.summary()
         return True, None, extra
@@ -509,6 +554,12 @@ class Stand(object):
         # check on the controller; `requiresArm` no longer matters to it.
         if not self.armed and valve.energized(state):
             return False, "stand is DISARMED - valve power is off"
+
+        # A valve with no relay line in the wiring can never be powered. Asking
+        # to energize it is refused with the reason, whoever asks; the
+        # de-energizing direction is accepted (there is nothing to turn off).
+        if valve.energized(state) and self.io is not None and not self.io.valve_wired(valve_id):
+            return False, "%s has no relay line assigned in the wiring - it cannot be energized" % valve.name
 
         # One controller per valve. Anyone may always take a regulator's valve
         # toward safe, and doing so turns the regulator off: it is "stop
@@ -780,6 +831,10 @@ class Stand(object):
             return False, "cannot ARM while the stand is in ABORT - clear the abort first"
         if armed == self.armed:
             return True, None
+        if armed and self.io is not None:
+            why = self.io.arm_unavailable()
+            if why:
+                return False, why
         self.armed = armed
         self.armed_at = now if armed else None
         self.changed = True
@@ -817,10 +872,9 @@ class Stand(object):
         """Latch a stand-wide ABORT. Always accepted; a second one is a no-op.
 
         Regulators go off first so that none can drive a valve back, then every
-        valve goes to its abort state. (An abort SEQUENCE, where the config
-        names one, belongs to the sequence engine in Phase 3; until then the
-        abort states are applied directly, which is what the legacy stand does
-        when its abort sequence cannot start.)
+        valve goes to its abort state, except that the valves an abort SEQUENCE
+        names (Engine.abort_named_valves) are left to that sequence's steps and
+        timing.
         """
         if self.aborted:
             return
@@ -831,17 +885,22 @@ class Stand(object):
         self.log("abort", "*** ABORT *** %s" % reason, src)
         for b in self.blocks.values():
             b.disable("abort", "abort", now)
-        # The abort sequence, where the config names one, drives the valves;
-        # if it cannot start the abort states are applied directly, as legacy.
+        # Every valve the abort sequence does not name goes to its abortState
+        # now (engine.on_abort); the valves it names follow its steps. With no
+        # abort sequence, or one that cannot start, every abort state is
+        # applied directly.
         if not self.engine.on_abort(now, reason):
             self.apply_abort_states("abort", now)
 
-    def apply_abort_states(self, src, now):
-        """Drive every valve to its abort state. While DISARMED the valve bus
-        is dead, so an abort state that needs power cannot happen; that is
-        logged once, not per valve."""
+    def apply_abort_states(self, src, now, skip=()):
+        """Drive every valve to its abort state, except those in `skip` (the
+        valves an abort sequence names: it moves them itself, on its own
+        timing). While DISARMED the valve bus is dead, so an abort state that
+        needs power cannot happen; that is logged once, not per valve."""
         unpowered = []
         for v in self.valves.values():
+            if v.id in skip:
+                continue
             ok, err = self.gate(v.id, v.abort_state, src, now, internal=True, from_abort=True)
             if not ok and not self.armed and v.energized(v.abort_state):
                 unpowered.append(v.id)

@@ -21,6 +21,7 @@ import { bootPage } from './chrome.js';
 import { $, el, clear, icon, toast, confirmAction, debounce } from './util.js';
 import { createSequenceEditor } from './seq-editor.js';
 import { createChannelEditor } from './channel-editor.js';
+import { createCrioChannelEditor } from './crio-channel-editor.js';
 import { createScriptsTab, loadScriptsInfo } from './scripts-tab.js';
 
 const content = await bootPage('config', { sidebar: false });
@@ -44,6 +45,14 @@ const channelEditor = createChannelEditor({
   getWiring: () => wiring,
   markDirty: () => markDirty(),
 });
+// On --driver=crio the Channels tab edits the `crio` section of the wiring file
+// (modules, relay lines, coil sense); every other driver keeps the board above.
+const crioChannelEditor = createCrioChannelEditor({
+  getDraft: () => draft,
+  getWiring: () => wiring,
+  markDirty: () => markDirty(),
+});
+const channelsTab = () => (wiring.kind === 'crio' ? crioChannelEditor : channelEditor);
 const seqEditor = createSequenceEditor({
   getDraft: () => draft,
   markDirty: () => markDirty(),
@@ -144,7 +153,7 @@ function render() {
   if (activeTab !== 'scripts') scriptsTab.unmount();
   if (activeTab === 'scripts') scriptsTab.mount(panel);
   else if (activeTab === 'sequences') seqEditor.mount(panel);
-  else if (activeTab === 'channels') channelEditor.mount(panel);
+  else if (activeTab === 'channels') channelsTab().mount(panel);
   else if (activeTab === 'alerts') panel.append(alertsTab());
   else if (activeTab === 'general') panel.append(generalTab());
   else panel.append(jsonTab());
@@ -650,11 +659,15 @@ async function save() {
       message: [
         'This save moves at least one sensor or valve to a different hardware channel.',
         '',
-        wiring.live
-          ? 'The NI-DAQ and PANDA links restart on the new wiring (a second or two of no readings), '
-            + 'then EVERY ACTUATOR is driven to its safe state. Every station reloads.'
-          : 'EVERY ACTUATOR is driven to its safe state, then every station reloads. '
-            + (wiring.available ? 'The wiring file takes effect the next time the real stand is driven.' : ''),
+        wiring.kind === 'crio'
+          ? 'EVERY ACTUATOR is driven to its safe state, the wiring file is backed up and saved, and the controller '
+            + 'is sent a new bundle carrying it (the controller rebuilds its module tasks on the new wiring; '
+            + 'it holds the bundle until the stand is disarmed).'
+          : wiring.live
+            ? 'The NI-DAQ and PANDA links restart on the new wiring (a second or two of no readings), '
+              + 'then EVERY ACTUATOR is driven to its safe state. Every station reloads.'
+            : 'EVERY ACTUATOR is driven to its safe state, then every station reloads. '
+              + (wiring.available ? 'The wiring file takes effect the next time the real stand is driven.' : ''),
       ].join('\n'),
       confirmLabel: 'Save & Rewire',
       danger: true,
@@ -697,7 +710,7 @@ async function commitSave(valid) {
   if (res.ok) {
     dirty = false;
     $('#dirty-chip')?.classList.add('hidden');
-    channelEditor.saved();
+    channelsTab().saved();
     // A wiring-only save changes nothing in stand.json, so no reload follows
     // to fetch the new file; take it from the server now.
     wiring = await loadWiring();
@@ -735,7 +748,7 @@ async function revert() {
   dirty = false;
   $('#dirty-chip')?.classList.add('hidden');
   seqEditor.reset();
-  channelEditor.reset();
+  channelsTab().reset();
   render();
   showStatus('', 'Reverted to the running configuration.');
 }

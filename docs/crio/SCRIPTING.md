@@ -526,9 +526,18 @@ way a faulted rule runs again, and a new activation resets them.
 - **The abort sequence** may be a script or a timeline sequence. Its steps move
   valves away from safe during ABORT (the legacy ABORT bypass), but never past a
   dead valve bus: while the stand is disarmed an energizing step is refused and
-  logged like any other. It runs in the scan the ABORT happened in. If it
-  cannot start, the abort states are applied directly. A sequence that is running
-  when ABORT happens is halted and not replayed.
+  logged like any other. It runs in the scan the ABORT happened in. A sequence
+  that is running when ABORT happens is halted and not replayed.
+  **Which valves the abort sequence owns.** Before it starts, ABORT drives every
+  valve the abort sequence does NOT name to its `abortState`; the valves it names
+  follow its own steps and timing. "Names" is decided from the checked program,
+  never by running it: a timeline `valve` step's target, a gate's `failValves`,
+  and whatever a `run` step or `failSequence` runs; in a script, the first
+  argument of `open()`, `close()` and `pulse()` and whatever `run()` runs.
+  `safeAll`, `abortStates` and regulator steps name nothing. Anything that cannot
+  be resolved counts as naming nothing, so every valve is moved up front. If the
+  abort sequence cannot start, every abort state is applied directly. While
+  disarmed, abort states that need power do not happen (one log line).
 - **JSON sequences** keep their semantics (array order, a late step fires on the
   next scan, blocking gates hold the clock, a later step on a valve drops a
   waiting gated command). A `bangbang` step's `enabled`, `setpoint`,

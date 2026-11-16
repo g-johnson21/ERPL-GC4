@@ -872,11 +872,14 @@ function update() {
     // edge. See bangbang.js trackOwnership().
     const owner = bus.valveOwner(valve.id);
     node.dataset.bb = String(Boolean(owner));
+    // Its controller is down: the last state is drawn faded and labelled ?, not as current.
+    const unknown = bus.valveUnknown(valve.id);
+    node.dataset.unknown = String(unknown);
     // On a live loop's side (indicateValves): yellow, state still shown.
     node.dataset.bbSide = String(!owner && Boolean(bus.valveSide(valve.id)));
 
     const label = document.getElementById(`pvs-${valve.id}`);
-    if (label) label.textContent = owner ? 'BB' : state === 'open' ? valve.openLabel : valve.closedLabel;
+    if (label) label.textContent = unknown ? '?' : owner ? 'BB' : state === 'open' ? valve.openLabel : valve.closedLabel;
 
     const next = state === 'open' ? 'closed' : 'open';
     const gate = bus.spectator ? { ok: false } : bus.canCommand(valve.id, next);

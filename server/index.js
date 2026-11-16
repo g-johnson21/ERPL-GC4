@@ -26,6 +26,8 @@ import { fileURLToPath } from 'node:url';
 import { ConfigStore, validateConfig } from './config-store.js';
 import { HardwareStore, resolveHardwarePath } from './hardware-store.js';
 import { valveWiringChanged, inventory } from '../public/js/wiring-model.js';
+import { crioInventory } from '../public/js/crio-wiring-model.js';
+import { checkHardwareStand } from './hal/index.js';
 import { TapHub } from './tools/tap-hub.js';
 import { createDriver, driverNames } from './hal/index.js';
 import { StandController } from './state.js';
@@ -146,13 +148,43 @@ if (args['panda-tap']) {
  * does not open Draco's).
  */
 let hardwareStore;
+/**
+ * `crio`: the file's `crio` section is the wiring, the Channels tab edits it and
+ * it goes to the controller in the bundle. Anything else is the cDAQ + PANDA
+ * wiring, exactly as before.
+ */
+const HARDWARE_KIND = DRIVER_NAME === 'crio' ? 'crio' : 'legacy';
 try {
-  hardwareStore = new HardwareStore(resolveHardwarePath({
+  const found = resolveHardwarePath({
     root: ROOT,
     explicit: args['hardware-config'] ?? (DRIVER_NAME === 'stand' ? 'config/hardware.json' : undefined),
     standName: configStore.get().meta?.standName,
-  }));
+    section: HARDWARE_KIND === 'crio' ? 'crio' : undefined,
+  });
+  hardwareStore = new HardwareStore(found, { kind: HARDWARE_KIND });
+  if (HARDWARE_KIND === 'crio') {
+    const explicit = args['hardware-config'];
+    if (explicit && explicit !== true && !found) {
+      throw new Error(`--hardware-config ${explicit} does not exist. Copy config/hardware-crio.example.json and fill it in.`);
+    }
+    if (found && !hardwareStore.crio) {
+      throw new Error(`${path.relative(ROOT, found)} has no "crio" section. Copy config/hardware-crio.example.json and fill it in.`);
+    }
+    // The same refusal the stand driver makes: one stand's wiring never drives another.
+    if (found) checkHardwareStand(hardwareStore.hardware, configStore.get().meta?.standName, args['hardware-config']);
+    if (!found) {
+      console.warn('[hardware] --driver=crio has no wiring file (--hardware-config=config/hardware-crio.json): '
+        + 'the bundle carries no wiring, and the controller keeps whatever wiring it already has.');
+    }
+  }
 } catch (err) {
+  if (HARDWARE_KIND === 'crio') {
+    console.error(`
+  DRIVER ERROR
+  ${err.message}
+`);
+    process.exit(1);
+  }
   console.error(`[hardware] wiring file unreadable, Channels tab will not edit wiring: ${err.message}`);
   hardwareStore = new HardwareStore(null);
 }
@@ -186,7 +218,7 @@ try {
   };
   if (CRIO_DRIVER) {
     crio = await createCrioStand({
-      driverName: DRIVER_NAME, configStore, args, root: ROOT,
+      driverName: DRIVER_NAME, configStore, args, root: ROOT, hardwareStore,
       onEvent: (message, level) => emitDriverEvent(message, level),
     });
   } else {
@@ -428,8 +460,10 @@ async function handleApi(req, res, pathname, url) {
       available: hardwareStore.available,
       file: hardwareStore.path ? path.relative(ROOT, hardwareStore.path).split(path.sep).join('/') : null,
       live: WIRING_LIVE,
+      // 'crio': the Channels tab edits the file's crio section (public/js/crio-channel-editor.js).
+      kind: hardwareStore.kind,
       hardware: hardwareStore.hardware,
-      inventory: inventory(hardwareStore.hardware),
+      inventory: hardwareStore.kind === 'crio' ? crioInventory(hardwareStore.hardware) : inventory(hardwareStore.hardware),
     });
   }
   if (route === 'GET /api/state') return sendJson(res, 200, stand.snapshot());
@@ -780,6 +814,12 @@ async function handleApi(req, res, pathname, url) {
       } else if (hwChanged || valvesRewired) {
         stand.log('command', `Channel wiring changed${hwChanged ? ` (${path.basename(hardwareStore.path)})` : ''}`, who);
         stand.safeAll(who);
+      }
+      // The controller takes its wiring in the bundle, so a changed wiring file is
+      // a changed bundle: sent now, on the same rules (the controller refuses it
+      // while armed). A save that also changed stand.json has already synced.
+      if (hwChanged && hardwareStore.kind === 'crio' && stand.wiringChanged) {
+        try { await stand.wiringChanged(); } catch (err) { stand.log('error', `Wiring sync: ${err.message}`, who); }
       }
       result.rewired = hwChanged || valvesRewired;
       // A save that moved only the wiring file changes nothing in stand.json,

@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { validateWiring } from '../public/js/wiring-model.js';
+import { validateCrioWiring, resolveCrio } from '../public/js/crio-wiring-model.js';
 
 /**
  * The wiring file for this stand, or null if there is none.
@@ -22,8 +23,12 @@ import { validateWiring } from '../public/js/wiring-model.js';
  * An explicit --hardware-config wins. Otherwise config/hardware.json if it
  * belongs to this stand (or does not say), else the first config/hardware*.json
  * whose `stand` matches — so the MOE simulator edits MOE's wiring, not Draco's.
+ *
+ * `section` narrows the search to files that have that top-level key: the cRIO
+ * driver passes 'crio', so it never opens the cDAQ wiring (config/hardware.json,
+ * which has no such section) when it looks for its own.
  */
-export function resolveHardwarePath({ root, explicit, standName }) {
+export function resolveHardwarePath({ root, explicit, standName, section }) {
   if (explicit) {
     const file = path.resolve(root, explicit);
     return fs.existsSync(file) ? file : null;
@@ -32,11 +37,12 @@ export function resolveHardwarePath({ root, explicit, standName }) {
   const belongs = (file) => {
     try {
       const hw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (section && !hw[section]) return false;
       if (!hw.stand || !standName) return true;
       return String(hw.stand).toLowerCase() === String(standName).toLowerCase();
     } catch { return false; }
   };
-  const preferred = path.join(dir, 'hardware.json');
+  const preferred = path.join(dir, section ? `hardware-${section}.json` : 'hardware.json');
   if (fs.existsSync(preferred) && belongs(preferred)) return preferred;
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return null; }
@@ -48,10 +54,18 @@ export function resolveHardwarePath({ root, explicit, standName }) {
 }
 
 export class HardwareStore {
-  constructor(file) {
+  /**
+   * @param {string|null} file
+   * @param {{kind?: 'legacy'|'crio'}} [options]  `crio`: the file's `crio` section is the wiring (--driver=crio)
+   */
+  constructor(file, options = {}) {
     this.path = file;
+    this.kind = options.kind ?? 'legacy';
     this.hardware = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
   }
+
+  /** The wiring the controller gets in its bundle (comments dropped), or null. */
+  get crio() { return this.kind === 'crio' ? resolveCrio(this.hardware) : null; }
 
   get available() { return Boolean(this.path); }
 
@@ -62,7 +76,7 @@ export class HardwareStore {
 
   validate(next, standConfig) {
     if (!this.available) return ['This stand has no wiring file to edit'];
-    return validateWiring(next, standConfig);
+    return this.kind === 'crio' ? validateCrioWiring(next, standConfig) : validateWiring(next, standConfig);
   }
 
   /** Back up, write, adopt. Throws on a write failure — the caller rolls back. */

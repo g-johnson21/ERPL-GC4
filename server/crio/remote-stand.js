@@ -94,6 +94,8 @@ export class RemoteStandController extends EventEmitter {
    * @param {(files: object, stand: object) => Promise<object>} [options.localChecker]
    *        the laptop-side checker, used when no controller is connected (default: the Python CLI)
    * @param {string} [options.root]              repo root, for the default local checker
+   * @param {() => object|null} [options.wiring] the `crio` wiring (comments already dropped) to put in every
+   *        bundle, or null for none. Only --driver=crio has one; crio-sim sends no wiring.
    */
   constructor(configStore, nodeSpecs, baseDir, options = {}) {
     super();
@@ -110,6 +112,7 @@ export class RemoteStandController extends EventEmitter {
     this.program = options.programStore ?? null;
     this.root = options.root ?? baseDir;
     this.localChecker = options.localChecker ?? null;
+    this.wiringSource = options.wiring ?? null;
     /** The newest check of the files on disk: { at, via, valid, diagnostics, summary, error, hash } or null. */
     this.lastCheck = null;
     this.checkSeq = 0;
@@ -312,9 +315,19 @@ export class RemoteStandController extends EventEmitter {
     if (this.recorder.active) this.recorder.stop('server shutdown', 'system');
     // A deliberate quit is a statement of intent, a crash is not: say SAFE ALL
     // and DISARM to every node before closing the links (ARCHITECTURE 6.2).
+    const seq0 = this.eventSeq;
+    const wasArmed = this.nodes.some((n) => n.armed && n.link.ready);
     try { await this.safeAll('shutdown', SHUTDOWN_TIMEOUT_MS); } catch { /* logged inside */ }
     await Promise.allSettled(this.nodesWith('arm').map((n) =>
       n.link.request('arm', { armed: false }, { src: `shutdown@${this.station}`, timeoutMs: SHUTDOWN_TIMEOUT_MS })));
+    // The controller logs "STAND DISARMED" a scan after it acknowledges the request; give that line (the
+    // record of who disarmed and why) a moment to arrive before the link is closed on it.
+    if (wasArmed) {
+      const end = Date.now() + 300;
+      while (Date.now() < end && !this.events.some((e) => e.seq > seq0 && /STAND DISARMED/.test(e.message))) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    }
     for (const n of this.nodes) n.link.close();
   }
 
@@ -346,6 +359,13 @@ export class RemoteStandController extends EventEmitter {
     node.sim = null;
     node.invalid = {};
     node.tare = {};
+    // A node that is not heard from is not known to be armed: its relay may well have dropped (a dead
+    // controller drops the dead-man), and GC must not keep saying ARMED on the strength of its last
+    // frame. Its valves are drawn as unknown in the snapshot (`unknown: true`) for the same reason.
+    // An ABORT it had latched stays shown: clearing it needs the node back (clearAbort).
+    node.armed = false;
+    const armed = this.nodes.some((n) => n.armed);
+    if (armed !== this._armed) { this._armed = armed; this.armedAt = armed ? Date.now() : 0; }
     this.emit('telemetry', this.snapshot());
   }
 
@@ -405,6 +425,13 @@ export class RemoteStandController extends EventEmitter {
     // A node that was armed when its configuration went stale takes the new
     // one as soon as it is disarmed.
     if (node.bundleWanted && node.bundleHash !== node.bundleWanted && !node.armed && !node.abort.active && !this.nodeSequence(node)) {
+      this.syncBundle(node);
+    }
+    // A change deferred because a sequence was running (or the node was in ABORT) is retried by the first
+    // frame that shows the node idle. The `sequence` end EVENT cannot do it alone: it arrives before the frame
+    // that clears `frame.sequence`, so a retry made from it still sees the sequence and defers again, and
+    // while the stand stays armed nothing else would ever retry (disarm is the other trigger, above).
+    if (node.deferred && /sequence is running|in ABORT/.test(node.deferred.reason) && !node.abort.active && !this.nodeSequence(node)) {
       this.syncBundle(node);
     }
     node.sim = f.sim || null;
@@ -597,7 +624,8 @@ export class RemoteStandController extends EventEmitter {
     const stand = {
       meta: { standName: cfg.meta?.standName ?? '' },
       valves: cfg.valves.filter((v) => owns(v.id)).map((v) => pick(v,
-        ['id', 'name', 'safeState', 'abortState', 'requiresArm', 'momentary', 'momentaryMs', 'normallyOpen'])),
+        ['id', 'name', 'safeState', 'abortState', 'requiresArm', 'momentary', 'momentaryMs', 'normallyOpen',
+        'safeStateException', 'safeStateExceptionReason'])),
       sensors: cfg.sensors.filter((x) => this.sensorOwner.get(x.id) === node).map((x) => x.id),
       safety: pick(cfg.safety || {}, ['requireArmToActuate', 'autoDisarmAfterSeconds', 'linkLoss', 'abortSequenceId']),
       bangbang: (cfg.bangbang || []).filter((c) => owns(c.valve)).map((c) => pick(c, REG)),
@@ -615,8 +643,24 @@ export class RemoteStandController extends EventEmitter {
     // Step budgets for the script engine (SCRIPTING 12), when the stand sets them.
     if (cfg.scripts) stand.scripts = pick(cfg.scripts, ['stepBudget', 'totalStepBudget']);
     const scripts = over.scripts ?? (this.program ? this.program.files() : {});
-    const text = JSON.stringify({ stand, scripts });
-    return { text, hash: crypto.createHash('sha256').update(text, 'utf8').digest('hex'), stand, scripts };
+    // The wiring (which module and channel each sensor, coil and relay is on)
+    // rides in the bundle so the controller needs no file of its own. Part of
+    // the hash, and part of what the controller will not change while ARMED.
+    const wiring = this.wiringSource ? this.wiringSource() : null;
+    const body = wiring ? { stand, scripts, wiring } : { stand, scripts };
+    const text = JSON.stringify(body);
+    return { text, hash: crypto.createHash('sha256').update(text, 'utf8').digest('hex'), stand, scripts, wiring };
+  }
+
+  /**
+   * The wiring file was saved (Config > Channels): send the controller the new
+   * bundle, on the same rules as any other (refused or held while armed, with
+   * "disarm first"), and say what became of it.
+   */
+  async wiringChanged() {
+    for (const n of this.nodes) { this.forgetOutcome(n); }
+    await Promise.all(this.nodes.map((n) => this.syncBundle(n)));
+    return this.settleSync();
   }
 
   /**
@@ -1447,6 +1491,8 @@ export class RemoteStandController extends EventEmitter {
       // already read for a PANDA channel. `fault` is the controller's own
       // finding (commanded and measured disagreed past the settling time).
       const owningNode = this.valveOwner.get(v.id);
+      // The owning node is down: the last state is kept for the record, but is not current.
+      if (owningNode && !owningNode.link.ready) valves[v.id].unknown = true;
       const fb = owningNode?.link.ready ? owningNode.frame?.valves?.[v.id] : null;
       if (fb && Number.isFinite(fb.amps)) {
         valves[v.id].dc = { id: dcLabels[v.id] ?? v.id, amps: fb.amps, energized: Boolean(fb.energized) };

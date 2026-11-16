@@ -674,10 +674,15 @@ class Engine(object):
             blocks = [b] if b is not None else []
             if b is None:
                 failures.append((target, "this stand has no such regulator"))
+        run = self.active
         for b in blocks:
             ok, err = b.set(dict(patch), src, self.now, stand.readings)
             if not ok:
                 failures.append((b.id, err))
+            elif patch.get("enabled") is True and run is not None and not run.dead:
+                # Like enable() in a script: a regulator this sequence turned on is one it
+                # started, and the link-loss `finish` policy lets it keep regulating.
+                run.enabled_blocks.add(b.id)
         stand.changed = True
         return failures
 
@@ -1041,15 +1046,89 @@ class Engine(object):
         del self.faults[:-MAX_FAULTS]
         self.stand.emit("fault", unit=unit, file=file, line=line, message=message, action=action)
 
+    def abort_named_valves(self, sid=None):
+        """The valves the abort sequence can command, as a set of valve ids.
+
+        Used by ABORT (README "Safety model": every actuator goes to its
+        `abortState`): a valve the sequence names follows the sequence's own
+        steps and timing; every other valve is driven to its `abortState` up
+        front. So the rule has to err toward "not named", which only costs a
+        valve being moved to its abort state a moment before the sequence
+        moves it again.
+
+        What counts as naming a valve, decided from the checked program and
+        never by running it:
+          timeline   a `valve` step's target, a gate's `failValves`, and
+                     whatever a `run` step or a `failSequence` gate action
+                     runs (followed, each sequence once)
+          script     the first argument of open(), close() and pulse() (the
+                     checker only allows a plain valve name there) and
+                     whatever run(other) runs
+        `safeAll`, `abortStates` and regulator steps name nothing: they do not
+        say which state a valve ends in at the time ABORT is pressed. If
+        anything cannot be resolved (a name that is not a valve, a sequence
+        that does not exist) the answer is the empty set: every valve is
+        treated as un-named.
+        """
+        sid = sid or self.abort_seq_id
+        if sid is None:
+            return set()
+        named, seen = set(), set()
+
+        def visit(s):
+            if s in seen:
+                return True
+            seen.add(s)
+            unit = self.catalog.get(s)
+            if unit is None:
+                return False
+            if unit.kind == "timeline":
+                for step in unit.steps:
+                    if step.get("action") == "valve":
+                        named.add(step.get("target"))
+                    elif step.get("action") == "run" and not visit(step.get("target")):
+                        return False
+                    for spec in (step, step.get("gate")):
+                        if not isinstance(spec, dict):
+                            continue
+                        for fv in spec.get("failValves") or []:
+                            if isinstance(fv, dict) and fv.get("valve") is not None:
+                                named.add(fv["valve"])
+                        if spec.get("onFail") == "sequence" and spec.get("failSequence") and not visit(spec["failSequence"]):
+                            return False
+                return True
+            for n in ast.walk(unit.node):
+                if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)):
+                    continue
+                fn = n.func.id
+                if fn not in ("open", "close", "pulse", "run", "start"):
+                    continue
+                arg = n.args[0] if n.args else None
+                ent = self.names.get(arg.id) if isinstance(arg, ast.Name) else None
+                if ent is None:
+                    return False
+                if fn in ("open", "close", "pulse"):
+                    if ent[0] != "valve":
+                        return False
+                    named.add(ent[1])
+                elif fn == "run" and not visit(ent[1]):
+                    return False
+            return True
+
+        return named if visit(sid) else set()
+
     def on_abort(self, now, reason):
-        """The stand latched an ABORT. Stop what is running; start the abort
-        sequence if the config names one. Returns whether it started."""
+        """The stand latched an ABORT. Stop what is running, drive every valve
+        the abort sequence does NOT name to its abortState, then start the
+        abort sequence if the config names one. Returns whether it started
+        (if not, the caller applies every abort state)."""
         run = self.active
         if run is not None and not run.dead:
             self._end(run, "halted", "ABORT: %s" % reason, "abort")
         sid = self.abort_seq_id
         if sid is None:
             return False
+        self.stand.apply_abort_states("abort", now, skip=self.abort_named_valves(sid))
         ok, err = self.start(sid, "abort")
         if ok:
             return True
