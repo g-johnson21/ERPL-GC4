@@ -53,7 +53,7 @@
       }
     ],
     "tankLevel": {
-      "enabled": false,
+      "enabled": true,
       "heightIn": 48,
       "smoothingSeconds": 5
     },
