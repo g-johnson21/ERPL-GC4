@@ -122,7 +122,7 @@ def main(argv=None):
         inbox, args.node, stand_name=args.stand_name, caps=caps,
         host=args.listen_host, port=args.listen_port, token=args.token,
         status=lambda: {"armed": stand.armed, "aborted": stand.aborted, "bundleHash": stand.bundle_hash,
-                        "bundleSource": booted_from},
+                        "bundleSource": booted_from, "sequence": stand.engine.hello_info()},
         direct_ops=direct_ops,
     )
     scan = Scan(io, stand, inbox, link, hz=args.scan_hz, telemetry_hz=args.telemetry_hz,
@@ -148,7 +148,9 @@ def main(argv=None):
     finally:
         # Leaving the scan means nothing is steering the outputs: every valve
         # to its safe state, written once more, before the I/O closes.
+        stand.set_armed(False, "shutdown", time.monotonic())
         stand.safe_all("shutdown", time.monotonic())
+        io.write_arm(stand.armed)
         io.write_outputs(stand.outputs)
         time.sleep(0.1)
         link.stop()

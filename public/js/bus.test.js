@@ -296,3 +296,35 @@ test('a spectator page refuses to send a command instead of sending one that fai
   bus.config = { ui: {} };
   assert.equal(bus.spectator, false);
 });
+
+test('where ARM powers the valves, nothing that energizes a coil can be commanded disarmed; legacy drivers are unchanged', () => {
+  const prevConfig = bus.config;
+  const prevState = bus.state;
+  try {
+    bus.config = {
+      safety: { requireArmToActuate: true },
+      valves: [
+        { id: 'V', safeState: 'closed', requiresArm: true },
+        { id: 'FREE', safeState: 'closed', requiresArm: false },
+        { id: 'VENT', safeState: 'open', normallyOpen: true, requiresArm: false },
+      ],
+      bangbang: [],
+    };
+    const state = (over) => ({ armed: false, abort: { active: false }, controllers: {}, ...over });
+    // cRIO: disarmed, opening any normally-closed valve and closing a normally-open vent is locked,
+    // requiresArm or not; the de-energizing direction stays open.
+    bus.state = state({ armPower: true });
+    assert.equal(bus.canCommand('V', 'open').ok, false);
+    assert.equal(bus.canCommand('FREE', 'open').ok, false);
+    assert.match(bus.canCommand('FREE', 'open').reason, /valve power is off/);
+    assert.equal(bus.canCommand('VENT', 'closed').ok, false);
+    assert.equal(bus.canCommand('V', 'closed').ok, true);
+    assert.equal(bus.canCommand('VENT', 'open').ok, true);
+    bus.state = state({ armPower: true, armed: true });
+    assert.equal(bus.canCommand('FREE', 'open').ok, true);
+    // legacy: a valve that does not require ARM moves disarmed, as before
+    bus.state = state({});
+    assert.equal(bus.canCommand('FREE', 'open').ok, true);
+    assert.equal(bus.canCommand('V', 'open').ok, false);
+  } finally { bus.config = prevConfig; bus.state = prevState; }
+});

@@ -85,6 +85,48 @@ class ScanTimerTests(unittest.TestCase):
         self.assertEqual(s["overruns"], 1)        # but the overrun stays counted
 
 
+class ArmOutputTests(unittest.TestCase):
+    def test_the_scan_drives_the_arm_relay_every_scan_before_the_valve_image(self):
+        scan, stand, inbox, outbox, clock = make_scan()
+        order = []
+        io = scan.io
+        orig_arm, orig_out = io.write_arm, io.write_outputs
+        io.write_arm = lambda a: (order.append(("arm", a)), orig_arm(a))
+        io.write_outputs = lambda o: (order.append(("valves", dict(o))), orig_out(o))
+        clock.t += 0.01
+        scan.scan_once()
+        stand.set_armed(True, "op", clock())
+        clock.t += 0.01
+        scan.scan_once()
+        stand.set_armed(False, "op", clock())
+        clock.t += 0.01
+        scan.scan_once()
+        self.assertEqual([k for k, _ in order], ["arm", "valves"] * 3)
+        self.assertEqual([v for k, v in order if k == "arm"], [False, True, False])
+        self.assertFalse(io.arm_output)
+
+    def test_replay_and_null_backends_just_accept_it(self):
+        from controller.io.base import NullIO
+        n = NullIO()
+        n.write_arm(True)
+        self.assertTrue(n.arm_output)
+        import os
+        import tempfile
+        from controller.io.replay import ReplayIO
+        d = tempfile.mkdtemp()
+        try:
+            path = os.path.join(d, "r.csv")
+            with open(path, "w") as f:
+                f.write("timestamp,elapsed_s,PT1 x (psi)" + chr(10) + "x,0.0,1.0" + chr(10))
+            r = ReplayIO(path)
+            r.write_arm(True)
+            r.write_outputs({"V": "open"})
+            self.assertEqual(r.outputs, {"V": "open"})
+        finally:
+            import shutil
+            shutil.rmtree(d)
+
+
 class ScanLoopTests(unittest.TestCase):
     def test_phases_run_in_the_documented_order(self):
         scan, *_ = make_scan()

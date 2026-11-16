@@ -24,3 +24,8 @@ Thumbs.db
 # Python bytecode from the DAQ sidecar.
 __pycache__/
 *.pyc
+
+# StandScript: the editor stub GC generates next to the scripts, and the timestamped
+# backups it writes before every save from the Scripts tab.
+scripts/*/standscript.pyi
+scripts/*/backups/

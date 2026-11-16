@@ -13,6 +13,9 @@
  * Both take --crio-node (the node id the controller must report; default
  * "gse") and, for a controller that wants one, --crio-token or GC_CRIO_TOKEN.
  *
+ * The StandScript files are read from scripts/<stand name lowercased>/ (program-store.js);
+ * `--scripts=<dir>` or `meta.scriptsDir` in the stand config names another folder.
+ *
  * Phase 1 has one node, taken from the command line. A `nodes` list in the
  * stand config is the next step; RemoteStandController already takes a list.
  */
@@ -21,6 +24,7 @@ import path from 'node:path';
 import { PlantServer } from './plant-server.js';
 import { RemoteStandController } from './remote-stand.js';
 import { startLocalController } from './local-controller.js';
+import { ProgramStore, scriptsDirFor } from './program-store.js';
 
 /**
  * @returns {Promise<{ stand: RemoteStandController, close: () => Promise<void>, kill: () => void }>}
@@ -69,7 +73,11 @@ export async function createCrioStand({ driverName, configStore, args, root, onE
     spec = { id: node, kind: 'crio', host, port: Number(args['crio-port'] ?? 7400), token };
   }
 
-  const stand = new RemoteStandController(configStore, [spec], root, { driverName });
+  const scriptsDir = scriptsDirFor({
+    root, standName: cfg.meta?.standName, override: (args.scripts && args.scripts !== true ? args.scripts : null) ?? cfg.meta?.scriptsDir,
+  });
+  const programStore = new ProgramStore(scriptsDir);
+  const stand = new RemoteStandController(configStore, [spec], root, { driverName, programStore, root });
 
   return {
     stand,

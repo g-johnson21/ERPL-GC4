@@ -102,6 +102,20 @@ class IOBackend(object):
         """The newest input image. Must not block."""
         return Inputs()
 
+    def write_arm(self, armed):
+        """Drive the ARM relay. It is an output, but not a valve, so it has its
+        own method rather than a reserved key in the valve image: the image then
+        stays a pure valve id -> state map for every consumer (the black box,
+        the plant's per-valve diff, the tests), and a backend that has no such
+        relay inherits this no-op. Called every scan, before write_outputs().
+
+        While the relay is open no coil has power: a backend that models the
+        plant must apply every valve's de-energized state whatever the image
+        says, and read zero coil current. Must not block."""
+        self.arm_output = bool(armed)
+
+    arm_output = False
+
     def write_outputs(self, outputs):
         """Apply the output image (valve id -> 'open' | 'closed'). Must not block."""
 

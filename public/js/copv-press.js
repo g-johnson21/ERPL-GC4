@@ -31,9 +31,16 @@
  *
  * Stop ends the run: the loop off and GROUND GN2 PRESS shut. Vent does the
  * same and then opens GN2 VENT.
+ *
+ * ON THE cRIO DRIVERS none of the above is the tool: the press is the script
+ * sequence `copv_press` with a hold point per step (copv-press-script.js), the
+ * stand's pressStep snapshot says `script: true`, and this file only keeps the
+ * window, its dragging and which layout it holds. Legacy drivers never say
+ * `script`, so everything below behaves as it always did.
  */
 import { bus } from './bus.js';
 import { el, clear, fmtValue, toast, shiftGate } from './util.js';
+import { isScriptTool, renderScriptWindow, tickScriptWindow } from './copv-press-script.js';
 
 const STORE_KEY = 'gc4-copv-press';
 const POS_KEY = 'gc4-copv-press-pos';
@@ -43,6 +50,9 @@ const DEFAULT_TIMEOUT_S = 60;
 /** How long the bus must hold at or over target before the plan moves on. */
 const SETTLE_MS = 500;
 
+const SCRIPT_KEY = 'gc4-copv-press-script';
+let scriptOpen = loadFlag(SCRIPT_KEY);   // script layout: whether this station opened the window
+let scriptLayout = false;                // whether the window currently holds the script layout
 let plan = load();   // { targets: [psi], waitS, timeoutS, next, open, pending, seen, attempted }
 let win = null;
 let ticker = null;
@@ -94,6 +104,8 @@ function valveName(id) { return bus.valve(id)?.name ?? id; }
 /** Open the setup dialog, prefilled from the current plan. */
 export function openCopvPressDialog() {
   if (bus.spectator || document.querySelector('.modal-backdrop')) return;
+  // A script tool has no setup dialog: its steps are script parameters.
+  if (isScriptTool()) { scriptOpen = true; saveFlag(SCRIPT_KEY, true); render(); return; }
   const snap = ps();
   const c = ctrl();
   if (!snap?.available || !c) {
@@ -195,8 +207,20 @@ export function openCopvPressDialog() {
 
 // ------------------------------------------------------------ the window --
 
+/** Script layout: shown while this station opened it or the COPV sequence is running (on any station). */
+function renderScript() {
+  const run = Boolean(bus.state?.sequence?.running && bus.state.sequence.id === ps()?.sequence);
+  win.hidden = !(scriptOpen || run);
+  if (win.hidden) { stopTicker(); scriptLayout = false; return; }
+  if (!scriptLayout) { renderScriptWindow(win, { startDrag, onClose: closeWindow }); scriptLayout = true; }
+  tickScriptWindow(win, shiftHeld);
+  startTicker();
+}
+
 function render() {
   if (!win) return;
+  if (isScriptTool()) return renderScript();
+  scriptLayout = false;
   const show = Boolean(plan?.open && plan.targets?.length);
   win.hidden = !show;
   clear(win);
@@ -310,6 +334,7 @@ function assess() {
 /** Everything that changes with time or telemetry, without rebuilding inputs. */
 function tick() {
   if (!win || win.hidden) return;
+  if (isScriptTool()) { if (scriptLayout) tickScriptWindow(win, shiftHeld); else render(); return; }
   if (settleAdvance()) return;   // re-rendered, which ticks again
   const a = assess();
   const { p, d, c, active, last, done, waitLeft, holding } = a;
@@ -494,6 +519,13 @@ async function vent(e) {
  * mark the target attempted, so a settle over it moves the plan on later.
  */
 function onState() {
+  if (isScriptTool()) {
+    // Cheap: this runs for every telemetry frame. Draw only when the window should appear or change layout.
+    const run = Boolean(bus.state?.sequence?.running && bus.state.sequence.id === ps()?.sequence);
+    if ((scriptOpen || run) === win?.hidden || ((scriptOpen || run) && !scriptLayout)) render();
+    return;
+  }
+  if (scriptLayout) { render(); return; }
   if (!plan) return;
   const last = ps()?.last;
   if (!last || last.startedAt === plan.seen) return;
@@ -515,6 +547,16 @@ function onState() {
 }
 
 function closeWindow() {
+  if (isScriptTool()) {
+    if (bus.state?.sequence?.running && bus.state.sequence.id === ps()?.sequence) {
+      toast('The COPV press sequence is running: Stop it, or let it finish', 'warn');
+      return;
+    }
+    scriptOpen = false;
+    saveFlag(SCRIPT_KEY, false);
+    render();
+    return;
+  }
   if (ps()?.active) {
     toast('A press step is in progress — wait for it to end, Stop, or Vent', 'warn');
     return;
@@ -583,6 +625,13 @@ function load() {
 
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(plan)); } catch { /* ignore */ }
+}
+
+function loadFlag(key) {
+  try { return localStorage.getItem(key) === 'true'; } catch { return false; }
+}
+function saveFlag(key, on) {
+  try { localStorage.setItem(key, String(on)); } catch { /* ignore */ }
 }
 
 // Other tabs on this station share the plan.

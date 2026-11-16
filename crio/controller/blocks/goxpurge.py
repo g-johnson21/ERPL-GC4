@@ -19,8 +19,9 @@ any regulator (see BangBang), with its own settings: there is no band until an
 operator sets one, so the config only names the valve and the sensor.
 
 It goes off on DISARM, on ABORT, if the sensor loses its reading, and when its
-valve is commanded closed by anyone else. The legacy rule that starting any
-autosequence turns it off first belongs to the sequence engine (Phase 3).
+valve is commanded closed by anyone else. Starting any sequence turns it off
+first (Stand.before_sequence), it cannot be turned on while a sequence runs, and
+it goes off if one starts some other way.
 """
 
 MAX_OPEN_LIMIT_MS = 60000
@@ -123,6 +124,8 @@ class GoxPurge(object):
             return False, "stand is in ABORT"
         if not stand.armed:
             return False, "%s requires the stand to be ARMED" % self.name
+        if stand.engine.running:
+            return False, "a sequence is running"
         other = stand.owner_of(self.valve)
         if other is not None:
             return False, "%s is already driven by %s" % (self.valve, other.name)
@@ -168,6 +171,8 @@ class GoxPurge(object):
             return self.disable("abort", "abort", now)
         if not stand.armed:
             return self.disable("stand disarmed", "disarm", now)
+        if stand.engine.running:
+            return self.disable("sequence running", "block:%s" % self.id, now)
         t = _num(readings.get(self.sensor))
         if t is None:
             return self.disable("%s lost its reading" % self.sensor, "block:%s" % self.id, now,

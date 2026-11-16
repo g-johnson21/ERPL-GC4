@@ -12,7 +12,7 @@ from tests.helpers import FakeClock
 
 CFG = {
     "valves": [
-        {"id": "SV-VENT", "name": "Tank vent", "safeState": "open", "abortState": "open", "requiresArm": False},
+        {"id": "SV-VENT", "name": "Tank vent", "safeState": "open", "abortState": "open", "requiresArm": False, "normallyOpen": True},
         {"id": "SV-PRESS", "name": "Tank press", "safeState": "closed", "abortState": "closed"},
         {"id": "SV-PURGE", "name": "Purge", "safeState": "closed", "abortState": "open"},
         {"id": "GN2-BB", "name": "GN2 BB press", "safeState": "closed"},
@@ -109,20 +109,75 @@ class AbortTests(unittest.TestCase):
     def test_abort_is_accepted_while_disarmed(self):
         stand, clock = make()
         self.assertTrue(stand.ops["abort"]({"reason": "Escape"}, "op", clock())[0])
-        self.assertEqual(stand.outputs["SV-PURGE"], "open")
+        # The valve bus is dead while disarmed: the purge's abort state (open,
+        # which needs power) cannot happen, and that is said once, not per valve.
+        self.assertEqual(stand.outputs["SV-PURGE"], "closed")
+        said = [m for m in messages(stand) if "ABORT while DISARMED" in m]
+        self.assertEqual(len(said), 1)
+        self.assertIn("SV-PURGE", said[0])
 
 
 class ArmTests(unittest.TestCase):
-    def test_disarm_stops_regulators_but_moves_no_other_valve(self):
+    def test_disarming_drops_valve_power_so_every_valve_falls_to_its_de_energized_position(self):
         stand, clock = make()
         stand.set_armed(True, "op", clock())
         stand.gate("SV-PURGE", "open", "op", clock())
+        stand.gate("SV-VENT", "closed", "op", clock())       # normally open: closed is energized
         stand.blocks["bb-ox"].enable("op", clock(), {"PT4": 100})
         scan(stand, clock, {"PT4": 100})
+        self.assertEqual(stand.outputs["SV-PRESS"], "open")
+        stand.drain_events()
+        clock.t += 5
         stand.set_armed(False, "op", clock())
         self.assertFalse(stand.blocks["bb-ox"].enabled)
-        self.assertEqual(stand.outputs["SV-PRESS"], "closed")
-        self.assertEqual(stand.outputs["SV-PURGE"], "open")
+        self.assertEqual(stand.outputs, {"SV-VENT": "open", "SV-PRESS": "closed", "SV-PURGE": "closed",
+                                         "GN2-BB": "closed", "GN2-ISO": "closed"})
+        frame = stand.valves_frame()
+        self.assertEqual((frame["SV-PURGE"]["src"], frame["SV-VENT"]["src"]), ("disarm", "disarm"))
+        self.assertEqual(frame["SV-PURGE"]["at"], clock(), "the screens show what physically happened, and when")
+        said = [m for m in messages(stand) if "valve power is off" in m]
+        self.assertEqual(len(said), 1)
+        self.assertIn("SV-PURGE -> CLOSED", said[0])
+
+    def test_every_way_of_disarming_drops_power(self):
+        for how in ("operator", "auto", "link", "abort_clear", "shutdown"):
+            cfg = copy_cfg()
+            if how == "auto":
+                cfg["safety"]["autoDisarmAfterSeconds"] = 1
+            stand, clock = make(cfg)
+            stand.set_armed(True, "op", clock())
+            stand.gate("SV-PURGE", "open", "op", clock())
+            if how == "operator":
+                stand.ops["arm"]({"armed": False}, "op", clock())
+            elif how == "auto":
+                scan(stand, clock, {}, dt=2)
+            elif how == "link":
+                scan(stand, clock, {}, hb=10)
+                scan(stand, clock, {}, hb=11000)
+                scan(stand, clock, {}, dt=11, hb=22000)
+            elif how == "abort_clear":
+                stand.abort("x", clock())
+                stand.ops["abort.clear"]({}, "op", clock())
+            else:
+                stand.set_armed(False, "shutdown", clock())
+            self.assertFalse(stand.armed, how)
+            self.assertEqual(stand.outputs["SV-PURGE"], "closed", how)
+
+    def test_the_valve_gate_refuses_every_energize_command_disarmed_and_accepts_de_energizing_ones(self):
+        stand, clock = make()
+        for vid in ("SV-PRESS", "SV-PURGE", "GN2-BB"):
+            ok, err = stand.gate(vid, "open", "op", clock())
+            self.assertFalse(ok, vid)
+            self.assertEqual(err, "stand is DISARMED - valve power is off")
+            self.assertTrue(stand.gate(vid, "closed", "op", clock())[0])
+        # SV-VENT does not `requireArm` and is normally open: closing it energizes the coil
+        ok, err = stand.gate("SV-VENT", "closed", "op", clock())
+        self.assertEqual((ok, err), (False, "stand is DISARMED - valve power is off"))
+        self.assertTrue(stand.gate("SV-VENT", "open", "op", clock())[0])
+        # abort-path commands cannot get past it either
+        self.assertFalse(stand.gate("SV-PRESS", "open", "abort", clock(), internal=True, from_abort=True)[0])
+        stand.set_armed(True, "op", clock())
+        self.assertTrue(stand.gate("SV-PRESS", "open", "op", clock())[0])
 
     def test_auto_disarm(self):
         cfg = copy_cfg()
@@ -134,11 +189,22 @@ class ArmTests(unittest.TestCase):
         scan(stand, clock, {}, dt=2)
         self.assertFalse(stand.armed)
 
-    def test_require_arm_to_actuate_false_lets_every_valve_move_disarmed(self):
+    def test_require_arm_to_actuate_false_cannot_make_a_valve_move_disarmed_and_says_so_once(self):
         cfg = copy_cfg()
         cfg["safety"]["requireArmToActuate"] = False
-        stand, clock = make(cfg)
-        self.assertTrue(stand.gate("SV-PRESS", "open", "op", clock())[0])
+        stand = Stand([], FakeClock(), lambda: 1.7e9)
+        self.assertTrue(stand.configure(cfg, "abc12345", 0)[0])
+        said = [e["message"] for e in stand.drain_events() if "will not allow it" in e["message"]]
+        self.assertEqual(len(said), 1)
+        self.assertIn("requireArmToActuate", said[0])
+        self.assertFalse(stand.gate("SV-PRESS", "open", "op", 0)[0], "the hardware will not allow it")
+
+    def test_a_valve_marked_requires_arm_false_draws_the_same_one_line_warning(self):
+        stand = Stand([], FakeClock(), lambda: 1.7e9)
+        self.assertTrue(stand.configure(copy_cfg(), "abc12345", 0)[0])
+        said = [e["message"] for e in stand.drain_events() if "will not allow it" in e["message"]]
+        self.assertEqual(len(said), 1)
+        self.assertIn("SV-VENT", said[0])
 
 
 class BangBangTests(unittest.TestCase):
@@ -213,7 +279,7 @@ class BangBangTests(unittest.TestCase):
         scan(stand, clock, {"PT4": 1200})
         self.assertTrue(stand.aborted)
         self.assertIn("abort threshold", stand.abort_reason)
-        self.assertEqual(stand.outputs["SV-PURGE"], "open")
+        self.assertEqual(stand.outputs["SV-PURGE"], "closed", "disarmed: no valve power, so the abort state did not happen")
 
     def test_abort_above_cannot_be_changed_at_run_time(self):
         stand, clock = make()
@@ -385,23 +451,24 @@ class BundleTests(unittest.TestCase):
         self.assertIn("SV-PRESS", stand.valves)
         self.assertIn("bb-ox", stand.blocks)
 
-    def test_refused_while_armed_or_aborted(self):
+    def test_refused_while_armed_unless_only_sequences_changed_and_refused_in_abort(self):
         stand, clock = make()
         stand.set_armed(True, "op", clock())
-        self.assertIn("ARMED", self.activate(stand, clock, CFG)[1])
+        changed = copy_cfg()
+        changed["bangbang"][0]["setpoint"] = 300
+        self.assertIn("ARMED", self.activate(stand, clock, changed)[1])
         stand.abort("x", clock())
         stand.armed = False
         self.assertIn("ABORT", self.activate(stand, clock, CFG)[1])
 
     def test_existing_valves_keep_state_and_regulators_keep_runtime_settings(self):
         stand, clock = make()
-        stand.gate("SV-VENT", "closed", "op", clock())
         stand.ops["block.set"]({"id": "bb-ox", "setpoint": 600}, "op", clock())
         cfg = copy_cfg()
         cfg["valves"] = [v for v in cfg["valves"] if v["id"] != "SV-PURGE"]
         cfg["valves"].append({"id": "SV-NEW", "safeState": "open"})
         self.assertTrue(self.activate(stand, clock, cfg)[0])
-        self.assertEqual(stand.outputs["SV-VENT"], "closed")
+        self.assertEqual(stand.outputs["SV-VENT"], "open")
         self.assertNotIn("SV-PURGE", stand.outputs)
         self.assertEqual(stand.outputs["SV-NEW"], "open")
         self.assertEqual(stand.blocks["bb-ox"].settings["setpoint"], 600)

@@ -1,7 +1,10 @@
 /* page-config.js — configuration editor.
  *
- * Five tabs:
+ * Six tabs:
  *   Autosequences — swimlane timeline editor (seq-editor.js).
+ *   Scripts       — StandScript files, the checker's diagnostics and the
+ *                   controller's live view of them (scripts-tab.js). Only on
+ *                   the cRIO drivers: a legacy driver has no scripts.
  *   Channels      — every sensor and valve: name, group, order, range and
  *                   hardware channel, by drag and drop (channel-editor.js).
  *   Alerts        — minor/major bounds for every PT, applied live.
@@ -18,6 +21,7 @@ import { bootPage } from './chrome.js';
 import { $, el, clear, icon, toast, confirmAction, debounce } from './util.js';
 import { createSequenceEditor } from './seq-editor.js';
 import { createChannelEditor } from './channel-editor.js';
+import { createScriptsTab, loadScriptsInfo } from './scripts-tab.js';
 
 const content = await bootPage('config', { sidebar: false });
 
@@ -32,6 +36,9 @@ let lastValidation = null;
  * the stand has no wiring file, and then nothing about wiring is sent.
  */
 let wiring = await loadWiring();
+/** Whether this stand runs scripts at all (a cRIO driver): decides whether the Scripts tab exists. */
+const scriptsInfo = await loadScriptsInfo();
+const scriptsTab = createScriptsTab();
 const channelEditor = createChannelEditor({
   getDraft: () => draft,
   getWiring: () => wiring,
@@ -86,6 +93,8 @@ if (window.ResizeObserver) {
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault();
+    // On the Scripts tab Ctrl+S saves the script file (its editor handles it); it is not a config save.
+    if (activeTab === 'scripts') return;
     save();
   }
 });
@@ -96,6 +105,7 @@ function renderTabs() {
   const tabs = [
     ['sequences', `Autosequences (${draft.autosequences?.length ?? 0})`],
     ['channels', 'Channels'],
+    ...(scriptsInfo?.capable ? [['scripts', 'Scripts']] : []),
     ['alerts', 'Alerts'],
     ['general', 'General'],
     ['json', 'Advanced (JSON)'],
@@ -130,7 +140,10 @@ function render() {
   const panel = $('#cfg-panel');
   clear(panel);
   content.classList.toggle('seq-tab', activeTab === 'sequences');
-  if (activeTab === 'sequences') seqEditor.mount(panel);
+  content.classList.toggle('scripts-tab', activeTab === 'scripts');
+  if (activeTab !== 'scripts') scriptsTab.unmount();
+  if (activeTab === 'scripts') scriptsTab.mount(panel);
+  else if (activeTab === 'sequences') seqEditor.mount(panel);
   else if (activeTab === 'channels') channelEditor.mount(panel);
   else if (activeTab === 'alerts') panel.append(alertsTab());
   else if (activeTab === 'general') panel.append(generalTab());
@@ -689,10 +702,20 @@ async function commitSave(valid) {
     // to fetch the new file; take it from the server now.
     wiring = await loadWiring();
     if (activeTab === 'channels') render();
-    // Deliberately not "reloading": whether this page reloads depends on what
-    // moved, and the config event says which a moment later. Claiming a reload
-    // that does not come is worse than saying less.
-    toast('Configuration saved', 'ok');
+    // Saved is not applied. On a cRIO driver the controller may have refused the
+    // new program or be holding it until the stand is disarmed or idle, and the
+    // save's reply says so: never claim an application the controller did not make.
+    const held = (res.controller || []).find((c) => c.state === 'differs');
+    if (held) {
+      toast(held.refused
+        ? `Configuration saved, but the controller REFUSED it: ${held.reason}. It keeps its previous program (Scripts tab).`
+        : `Configuration saved. The controller has not taken it yet: ${held.reason}.`, held.refused ? 'error' : 'warn', 8000);
+    } else {
+      // Deliberately not "reloading": whether this page reloads depends on what
+      // moved, and the config event says which a moment later. Claiming a reload
+      // that does not come is worse than saying less.
+      toast('Configuration saved', 'ok');
+    }
   } else {
     showStatus('error', 'Server rejected the configuration', res.errors || [res.error]);
   }

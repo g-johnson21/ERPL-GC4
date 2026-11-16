@@ -67,7 +67,7 @@ and back, with a simulated stand behind it.
 | 1.7 | Minimal controller state: valve outputs, `valve.set`, `safe_all`, telemetry |
 | 1.8 | The `CRIO` link chip with scan rate and jitter |
 | 1.9 | Tests on both sides, and CI running `npm test` plus the Python tests |
-| 1.10 | A minimal ARM latch, pulled forward from 2.1: `requiresArm` valves cannot leave their safe state while disarmed, through the one command gate. The pages refuse to open any such valve while the stand reads disarmed, so without it no valve could be opened from the browser. ABORT, auto-disarm and the rest of 2.1 stay in Phase 2 |
+| 1.10 | A minimal ARM latch, pulled forward from 2.1 (superseded: ARM is now the physical valve-power relay, so the gate refuses every energizing command while disarmed and disarming drops all valves to de-energized), through the one command gate. The pages refuse to open any such valve while the stand reads disarmed, so without it no valve could be opened from the browser. ABORT, auto-disarm and the rest of 2.1 stay in Phase 2 |
 | 1.11 | Comms is a thread for now, not the separate process of ARCHITECTURE section 4.2. The boundary is kept: the scan talks to comms only through an inbox queue and a non-blocking outbox. The process split is deferred, and is a change to `link.py` and those two objects |
 
 **Exit:** with `--driver=crio-sim`, the Control Grid, P&ID and Data pages work
@@ -100,12 +100,12 @@ port is done when every one of its cases has a passing Python counterpart.
 
 | Item | State |
 |---|---|
-| 2.1 ARM / DISARM / ABORT, the gate, momentary, auto-disarm, abort states | **Done.** ABORT applies abort states directly; the abort *sequence* waits for the sequence engine (Phase 3). `forceValves` is a gate fail action and also Phase 3 |
+| 2.1 ARM / DISARM / ABORT, the gate, momentary, auto-disarm, abort states | **Done.** ABORT starts `safety.abortSequenceId` when the config has one and the sequence can start, and applies the abort states directly otherwise (Phase 3). `forceValves` is `Stand.force_valves`, the `setValves` gate fail action (Phase 3) |
 | 2.2 `BangBang` block | **Done**, except the vent / auto-vent side, which the PANDA owned and whose wiring the configs still mark unverified |
-| 2.3 Regulator instances | Tank press, GN2 press with its overpressure close, and GOX purge: **done**. The purge loop's rule that starting any autosequence turns it off waits for the sequence engine (Phase 3) |
-| 2.4 Stand-wide trips | `abortAbove`: **done**. Sequence abort conditions are Phase 3 |
-| 2.5 Tare | **Done.** `tare` zeroes in the controller, with the refusal for a sensor a live regulator steers on; GC resolves `kind` and groups by node. The tank level tare stays on GC (it is arithmetic over two readings and the P&ID) and shares the legacy functions. "Not during a sequence" waits for Phase 3 |
-| 2.6 Link-loss policy | **Done** for regulators, SAFE ALL and DISARM. `ifSequenceRunning` waits for Phase 3 |
+| 2.3 Regulator instances | Tank press, GN2 press with its overpressure close, and GOX purge: **done**. The purge loop's rule that starting any sequence turns it off first, and refuses the start if its valve cannot be closed: **done** (Phase 3) |
+| 2.4 Stand-wide trips | `abortAbove`: **done**. Sequence abort conditions are guards round the sequence, and script `trip`s: **done** (Phase 3) |
+| 2.5 Tare | **Done.** `tare` zeroes in the controller, with the refusal for a sensor a live regulator steers on; GC resolves `kind` and groups by node. The tank level tare stays on GC (it is arithmetic over two readings and the P&ID) and shares the legacy functions. "Not during a sequence": **done** (Phase 3) |
+| 2.6 Link-loss policy | **Done**, including `ifSequenceRunning` (`finish` default, `abort`, `stop`; Phase 3, see PROTOCOL 6.3) |
 | 2.7 Bundle store | **Done** for the active and the previous bundle on disk (`--state-dir`), booting into the last good one, with `hello.bundleSource`. `--driver=crio-sim` passes no state dir on purpose. **No staged bundle** and no `bundle.check`, `upload` or `get` (PROTOCOL 6.1) |
 | 2.8 Black box | **Done.** `--log-dir`, one CSV per armed period, written on its own thread, `log.list` / `log.fetch`. GC lists the files per node (`GET /api/crio/logs`), streams a download (`GET /api/crio/logs/download/<node>/<name>`, control port only), and the header's recordings list shows them as a second group. `--driver=crio-sim` writes to `data/crio-blackbox/` (git-ignored) |
 | 2.9 Card rebinding | Bang-bang, GN2 and GOX purge cards work through adapters in `remote-stand.js`; the GOX card is unchanged. The bang-bang card hides its PANDA-only controls (VENT, ABORT SIDE, auto-vent, predictive shutoff, board-PT tare) when the controller's snapshot says `pandaFeatures: false`, which is what the cRIO drivers say. Legacy drivers draw it exactly as before. The card's wording is still the board's ("board PT", "PUSH CONFIG", "config sent to Panda") |
@@ -113,7 +113,7 @@ port is done when every one of its cases has a passing Python counterpart.
 | 2.11 Valve current feedback | **Done.** The controller checks coil current every scan and reports `amps`, `energized`, `fault`; the plant backend simulates it and `sim.feedback` forces a value to drill a fault (GC: `simCommand({id, amps})`, `POST /api/sim/valve`). GC fills `valves[id].dc` in the shape the pages read, and a fault shows on the Control Grid card and the valve hover card (so also on the P&ID) in the existing colours. A fault is an alert unless `feedback.trip` is set (D3a). The per-valve trip option is not built |
 | Header sync chip | **Done.** A node whose configuration differs from the screen's shows `CONFIG DIFFERS` on its link chip (warn colour); in sync is in the tooltip only |
 | Auto-vent | **Not ported.** The PANDA's vent / auto-vent side is not on the controller, and its controls are hidden on the cRIO drivers |
-| COPV press step | **Not started** (planned as a script in Phase 3; the tool's panel returns "not available") |
+| COPV press step | **Done as a script** (3.8): `scripts/moe/example.py`, `copv_press` with a hold point per step; the tool's window drives it on the cRIO drivers |
 | Shutdown of `crio-sim` | Verified on Windows: a real Ctrl+C (CTRL_C_EVENT to the server's console) made GC log SAFE ALL and DISARM, stop the plant, print "Stopped." and exit, and the Python child exited with it. A GC killed outright also takes the controller with it (its stdin closes). Not tried on Linux or macOS |
 
 One behaviour differs from the legacy stand on purpose. A hand command that
@@ -141,6 +141,23 @@ No hardware. Goal: scripts and timeline sequences both run on the controller.
 | 3.8 | Rewrite the COPV Press Tool as a script with hold points; keep the tool's panel as its front end |
 | 3.9 | Write Draco's and MOE's interlocks and trips as scripts, and review them as a team |
 | 3.10 | A script author's guide in the user's guide, with worked examples |
+
+### Phase 3 status (controller half)
+
+| Item | State |
+|---|---|
+| 3.1 Checker | **Done.** `crio/controller/script/check.py`; `python -m controller.script check <dir> --config <stand.json>` from `crio/`, exit 1 on any error. Diagnostics carry file, line, column and message |
+| 3.2 Interpreter | **Done.** `script/interp.py`: generator-based, per-scan step budget per unit, faults with file and line, per-call-site `ton`/`tof`/`rising`/`falling`, parameters with limits that survive a restart |
+| 3.3 Sequences | **Done.** `wait`, `at`, `wait_until`, `hold_point`, `run`, `return`, `guard`; `seq.start`, `seq.stop`, `seq.proceed`, `seq.list`; the `sequence` telemetry block and `sequence`, `hold`, `fault` events |
+| 3.4 `trip`, `permit`, `@when`, `@rule` | **Done.** Trips in the SAFETY phase, rules and `@when` in SCRIPTS, permits inside `Stand.gate()`; a valve held by a rule shows `owner: "rule:<name>"` |
+| 3.5 JSON timeline sequences on the same engine | **Done.** `script/timeline.py`; every case of `sequencer.test.js` that can apply and all of `force-valves.test.js` are ported (`tests/test_timeline.py`). The Panda autosequencer cases cannot apply |
+| Bundle | **Done.** `scripts` travel next to `stand`; activation checks them and refuses the whole bundle with structured diagnostics; `bundle.check`, `param.set`, `rule.enable` |
+| 3.6 Program store | **Done.** `server/crio/program-store.js`: `scripts/<stand>/` (override `--scripts=` or `meta.scriptsDir`), backups before a save, a debounced folder watch, scripts in the bundle, check by the controller (or the local CLI checker with no controller), the generated git-ignored `standscript.pyi`. Routes (control port only): `GET /api/scripts`, `POST /api/scripts/check`, `PUT /api/scripts/<name>`, `POST /api/params`, `POST /api/rules/enable`, `POST /api/sequence/proceed`. The sync chip says why it differs; a refusal's diagnostics are kept for the Scripts tab and logged once. Sequences and hold points work from the existing sidebar (`remote-stand.js`'s `sequencer`), script sequences listed from `seq.list` |
+| 3.7 Scripts page | **Done as a tab of the Config page** (`public/js/scripts-tab.js`, hidden on legacy drivers): files, editor with diagnostics, online view (sequence and line, rules, variables, parameters, faults, sync state). Not built: upload as a separate step (a save is check then activate), a debugger, a diff against the controller's copy |
+| 3.8 COPV Press Tool as a script | **Done.** The panel starts `copv_press` and its Proceed is the hold point's; `stand.pressStep` is an adapter (start or proceed, stop, vent) over the sequencer. MOE's example was extended (three target parameters, a timeout parameter, published step and target variables, a final hold point). All thresholds are still placeholders. The legacy press-step tool is untouched on legacy drivers |
+| 3.9 The real interlocks | **Not done, on purpose.** A team review. The two examples are worked examples with placeholder thresholds |
+| 3.10 Author's guide | **Not done.** SCRIPTING.md sections 8 and 9 describe the workflow as built; the user's guide has no script-author chapter yet |
+| Armed activation | A change to sequences alone reaches the controller while armed (a retimed autosequence, a new script file that holds only sequences, an edited docstring: the controller no longer counts the inert `from standscript import *` or a module docstring as a non-sequence change, which made a new file look like a rule change). Anything else is refused "disarm first", shown as differing, and goes in on disarm |
 
 **Exit:** the shipped HOT FIRE sequence runs in the simulator from both the
 timeline form and a script form with the same valve timing, and a replay of a

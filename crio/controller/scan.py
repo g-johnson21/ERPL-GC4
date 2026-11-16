@@ -3,7 +3,7 @@
     1. INPUTS    take the newest sample of every channel into the input image
     2. SAFETY    the link watchdog and stand-wide trips; toward safe only
     3. BLOCKS    bang-bang regulators
-    4. SCRIPTS   cyclic rules and sequences              (stub until Phase 3)
+    4. SCRIPTS   cyclic rules and sequences (script/engine.py)
     5. GATE      requests from GC and housekeeping commands, each through
                  Stand.gate()
     6. OUTPUTS   write the output image
@@ -145,7 +145,8 @@ class Scan(object):
         self.stand.run_blocks(self.now, self.inputs.readings if self.inputs else {})
 
     def phase_scripts(self):
-        """Cyclic rules, then running sequences. Phase 3."""
+        """Cyclic rules, then the running sequence."""
+        self.stand.run_scripts(self.now, self.inputs.readings if self.inputs else {})
 
     def phase_gate(self):
         # Housekeeping commands first (momentary reverts), then whatever GC
@@ -157,8 +158,15 @@ class Scan(object):
             except queue.Empty:
                 break
             self._dispatch(conn, msg)
+        # A sequence GC just started (or an ABORT's sequence) takes its first
+        # steps in this scan, not the next.
+        self.stand.kick(self.now)
 
     def phase_outputs(self):
+        # The ARM relay is an output channel of its own. It goes first, so a
+        # backend that applies both in one step sees the relay and the valve
+        # image of the same scan together.
+        self.io.write_arm(self.stand.armed)
         self.io.write_outputs(self.stand.outputs)
 
     def phase_publish(self):
@@ -202,6 +210,7 @@ class Scan(object):
             "blocks": st.blocks_frame(self.now),
             "link": {"hbAgeMs": info.get("hbAgeMs"), "droppedFrames": info.get("droppedFrames", 0)},
         }
+        frame.update(st.engine.frame(self.now))
         if self.blackbox is not None:
             frame["blackbox"] = self.blackbox.status()
         if inp and inp.extra:
@@ -237,6 +246,8 @@ class Scan(object):
                     reply.update(result[2])
             else:
                 reply = {"re": rid, "ok": False, "error": err}
+                if len(result) > 2 and result[2]:
+                    reply.update(result[2])      # e.g. a refused bundle's diagnostics
         self.outbox.reply(conn, reply)
 
     # --------------------------------------------------------------- loop ----

@@ -25,9 +25,18 @@
  *   Each node's hello lists its `caps`. A control is offered only if the node
  *   that would carry it has the capability; otherwise it returns a clear
  *   `{ok:false, error:'... not available on the cRIO driver yet'}` rather than
- *   crashing or appearing to work. Sequences and the COPV press tool are still
- *   in that group until the controller grows them (migration plan phase 3).
- *   Their snapshot fields are present and inert so the pages draw.
+ *   crashing or appearing to work. Sequences, hold points, scripts and the COPV
+ *   press tool need the `sequences` / `scripts` caps (the controller grew them
+ *   in migration plan phase 3); a node without them leaves those controls
+ *   refusing and their snapshot fields inert, so the pages still draw.
+ *
+ * SCRIPTS (docs/crio/SCRIPTING.md section 8)
+ *   An optional ProgramStore holds the StandScript files. They go to the
+ *   controller inside the bundle, next to `stand`, and the same rules decide
+ *   when: never pushed to a node that is in ABORT or running a sequence, and
+ *   while ARMED only as an attempt the controller may refuse (it accepts a
+ *   change to sequences alone). A refusal or a deferral is never reported as
+ *   applied: `sync` on the node's device entry says `differs` and why.
  *
  * Every method that talks to a node is async; index.js awaits them.
  */
@@ -40,6 +49,7 @@ import { Recorder } from '../recorder.js';
 import { LoopClock } from '../loop-clock.js';
 import { RingBuffer, sensorStatus, StandController } from '../state.js';
 import { GOX_VALVE, GOX_SENSOR, MAX_OPEN_LIMIT_MS, MAX_DWELL_MS } from '../gox-purge.js';
+import { buildStub } from './program-store.js';
 
 const MAX_EVENTS = 500;
 const RATE_WINDOW = 100;       // telemetry arrival times kept per node for the update rate
@@ -47,7 +57,21 @@ const SHUTDOWN_TIMEOUT_MS = 1000;
 const LOG_CHUNK_BYTES = 64 * 1024;   // one log.fetch; the controller caps it at 256 KiB
 const GOX_SETTING_KEYS = ['openAt', 'closeAt', 'maxOpenMs', 'dwellMs'];
 
+/**
+ * The script sequence the COPV Press Tool drives on the cRIO drivers. The tool
+ * is a script with hold points (MIGRATION_PLAN 3.8); this is the id, a function
+ * name, that the panel and the `pressStep` adapter look for. A stand without it
+ * has no tool, as a stand without a GN2 loop never had.
+ */
+export const COPV_SEQUENCE = 'copv_press';
+const VENT_VALVE = 'GN2-VENT';   // the vehicle's bus vent, as in press-step.js
+
 const notAvailable = (what) => ({ ok: false, error: `${what} is not available on the cRIO driver yet` });
+
+/** A refusal that is about WHEN, not WHAT: the same bundle is fine once the stand is disarmed or idle. */
+const isDeferral = (error) => /ARMED|disarm|sequence is running|ABORT/i.test(String(error ?? ''));
+
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * A black-box file name the controller could have made (blackbox.py names them
@@ -66,6 +90,10 @@ export class RemoteStandController extends EventEmitter {
    * @param {number} [options.connectTimeoutMs]  how long start() waits for the nodes
    * @param {string} [options.station]           who commands are attributed to
    * @param {string} [options.driverName]        'crio' | 'crio-sim', for the status and file names
+   * @param {import('./program-store.js').ProgramStore} [options.programStore]  the StandScript files
+   * @param {(files: object, stand: object) => Promise<object>} [options.localChecker]
+   *        the laptop-side checker, used when no controller is connected (default: the Python CLI)
+   * @param {string} [options.root]              repo root, for the default local checker
    */
   constructor(configStore, nodeSpecs, baseDir, options = {}) {
     super();
@@ -79,6 +107,12 @@ export class RemoteStandController extends EventEmitter {
     this.connectTimeoutMs = options.connectTimeoutMs ?? 5000;
     this.station = options.station ?? os.hostname();
     this.driverName = options.driverName ?? 'crio';
+    this.program = options.programStore ?? null;
+    this.root = options.root ?? baseDir;
+    this.localChecker = options.localChecker ?? null;
+    /** The newest check of the files on disk: { at, via, valid, diagnostics, summary, error, hash } or null. */
+    this.lastCheck = null;
+    this.checkSeq = 0;
 
     this.nodes = nodeSpecs.map((spec) => this.makeNode(spec));
     this.nodeById = new Map(this.nodes.map((n) => [n.id, n]));
@@ -124,9 +158,14 @@ export class RemoteStandController extends EventEmitter {
       try { this.initFromConfig(true); this.pruneTankLevelTares(); }
       catch (err) { this.log('error', `Config reload: ${err.message}`, 'system'); }
       this.log('info', changed.length ? `Configuration reloaded — ${changed.join(', ')}` : 'Configuration reloaded', 'system');
-      for (const n of this.nodes) { n.bundleRefused = null; this.syncBundle(n); }
+      for (const n of this.nodes) { this.forgetOutcome(n); this.syncBundle(n); }
       this.emit('config-reload', this.config, changed);
+      this.recheck();
     });
+
+    // A script edited on the Scripts tab, or in any editor, is a config change:
+    // checked, then synced on the same rules (never into ABORT or a running sequence).
+    this.program?.on('change', (names, how) => this.onScriptsChanged(names, how));
   }
 
   get config() { return this.configStore.get(); }
@@ -152,7 +191,11 @@ export class RemoteStandController extends EventEmitter {
       bundleHash: null,     // what the controller says it is running
       bundleWanted: null,   // what this config resolves to for it
       bundleRefused: null,  // a hash it refused, so it is not re-sent in a loop
+      refusal: null,        // why: { hash, error, diagnostics, at } (kept for the Scripts tab)
+      deferred: null,       // { hash, reason }: wanted, not refused, waiting for disarm / idle
+      armedAttempt: null,   // the hash already offered while armed, so it is not offered every frame
       syncing: false,
+      seqList: [],          // seq.list: every sequence the active bundle defines
     };
     link.on('ready', (hello) => this.onReady(node, hello));
     link.on('down', (reason, wasReady) => this.onDown(node, reason, wasReady));
@@ -160,7 +203,7 @@ export class RemoteStandController extends EventEmitter {
     link.on('telemetry', (f) => this.onFrame(node, f, true));
     link.on('state', (f) => this.onFrame(node, f, false));
     link.on('log', (ev) => this.onNodeLog(node, ev));
-    link.on('event', (ev) => this.log('info', `${node.id}: ${ev.ev} ${JSON.stringify(ev)}`, node.id));
+    link.on('event', (ev) => this.onNodeEvent(node, ev));
     return node;
   }
 
@@ -217,6 +260,10 @@ export class RemoteStandController extends EventEmitter {
   // ------------------------------------------------------------ lifecycle ----
 
   async start() {
+    // Watch the scripts folder from the start: an edit made while the
+    // controller is still connecting is picked up like any other.
+    this.program?.start();
+    this.writeStub();
     for (const n of this.nodes) n.link.start();
     const ready = Promise.all(this.nodes.map((n) => (n.link.ready
       ? Promise.resolve()
@@ -261,6 +308,7 @@ export class RemoteStandController extends EventEmitter {
     if (this.shutDown) return;
     this.shutDown = true;
     this.clock?.stop();
+    this.program?.close();
     if (this.recorder.active) this.recorder.stop('server shutdown', 'system');
     // A deliberate quit is a statement of intent, a crash is not: say SAFE ALL
     // and DISARM to every node before closing the links (ARCHITECTURE 6.2).
@@ -276,15 +324,15 @@ export class RemoteStandController extends EventEmitter {
     node.caps = new Set(hello.caps || []);
     node.armed = Boolean(hello.armed);
     node.bundleHash = hello.bundleHash ?? null;
-    node.bundleRefused = null;
     node.refusedReason = null;
+    this.forgetOutcome(node);
     node.lastSeq = -1;
     node.rx = [];
     this.log('info', `Node "${node.id}" connected — controller ${hello.controller}, caps: ${[...node.caps].join(', ') || 'none'}`, 'crio');
     // The controller sends a state event right behind the hello; the stand
     // adopts it when it lands. The one thing GC may push is its configuration,
     // and only to a node that is disarmed and not in ABORT (syncBundle).
-    this.syncBundle(node);
+    this.syncBundle(node).finally(() => this.refreshSequences(node));
     this.emit('telemetry', this.snapshot());
   }
 
@@ -294,6 +342,7 @@ export class RemoteStandController extends EventEmitter {
     // sensors rather than leave their last values looking live.
     for (const [id, owner] of this.sensorOwner) if (owner === node) delete this.readings[id];
     node.frame = null;
+    node.seqList = [];
     node.sim = null;
     node.invalid = {};
     node.tare = {};
@@ -303,6 +352,24 @@ export class RemoteStandController extends EventEmitter {
   onRefused(node, reason) {
     if (node.refusedReason !== reason) this.log('error', `Node "${node.id}" refused: ${reason}`, 'crio');
     node.refusedReason = reason;
+  }
+
+  /**
+   * Events other than telemetry, state and log. A sequence start or end, a hold
+   * and a fault each already have a log line written by the controller (which
+   * is what reaches the event log and the CSV), and the same facts are in
+   * telemetry, so they are not logged a second time here; they are passed on
+   * for anyone who wants the edge rather than the level.
+   */
+  onNodeEvent(node, ev) {
+    if (ev.ev === 'sequence' || ev.ev === 'hold' || ev.ev === 'fault') {
+      this.emit('node-event', node.id, ev);
+      // A sequence that ended is when a deferred bundle may go in.
+      if (ev.ev === 'sequence' && ev.status !== 'start') this.retryDeferred(node);
+      return;
+    }
+    if (ev.ev === 'bundle') return;   // our own activation, said by the reply
+    this.log('info', `${node.id}: ${ev.ev} ${JSON.stringify(ev)}`, node.id);
   }
 
   onNodeLog(node, ev) {
@@ -337,7 +404,9 @@ export class RemoteStandController extends EventEmitter {
     if (!wasAborted && node.abort.active) this.relayAbort(node);
     // A node that was armed when its configuration went stale takes the new
     // one as soon as it is disarmed.
-    if (node.bundleWanted && node.bundleHash !== node.bundleWanted && !node.armed && !node.abort.active) this.syncBundle(node);
+    if (node.bundleWanted && node.bundleHash !== node.bundleWanted && !node.armed && !node.abort.active && !this.nodeSequence(node)) {
+      this.syncBundle(node);
+    }
     node.sim = f.sim || null;
     node.invalid = f.invalid || {};
     node.tare = f.tare || {};
@@ -389,7 +458,10 @@ export class RemoteStandController extends EventEmitter {
     // left is what the operation answered (`tared`, `files`, `hash` ...).
     const { re, state, ...answer } = reply;
     if (state) this.onFrame(node, state, false);
-    return reply.ok ? { ...answer, ok: true } : { ok: false, error: reply.error || `${op} refused` };
+    // A bundle refused for a script error says which lines (PROTOCOL 6.1).
+    return reply.ok
+      ? { ...answer, ok: true }
+      : { ok: false, error: reply.error || `${op} refused`, ...(Array.isArray(reply.diagnostics) ? { diagnostics: reply.diagnostics } : {}) };
   }
 
   // --------------------------------------------------------------- VALVES ----
@@ -490,13 +562,33 @@ export class RemoteStandController extends EventEmitter {
 
   // --------------------------------------------------------------- BUNDLE ----
 
+  /** The sequence a node is running now (its telemetry `sequence` block), or null. */
+  nodeSequence(node) { return node.link.ready ? node.frame?.sequence ?? null : null; }
+
+  /** What happened to the last bundle is forgotten when the question changes (config reload, new script, new connection). */
+  forgetOutcome(node) {
+    node.bundleRefused = null;
+    node.refusal = null;
+    node.deferred = null;
+    node.armedAttempt = null;
+  }
+
   /**
    * What one node needs in order to run its part of the stand: its valves and
-   * sensors, the regulators on its valves, and the safety policy. Only what
-   * the controller acts on is in here, so retiming a sequence or moving an
-   * alert bound does not change the hash and does not ask for a disarm.
+   * sensors, the regulators on its valves, the safety policy, the JSON
+   * autosequences, and the StandScript files. `stand` holds only what the
+   * controller acts on and nothing volatile (no timestamps): the controller's
+   * "may this be activated while armed" test compares it, and so does the hash.
+   * Alert bounds, the P&ID and the UI are not in it, so moving an alert does
+   * not change the hash and does not ask for anything.
+   *
+   * Autosequences ARE in it: they run on the controller now, so editing one is
+   * a change the controller must take. A change to sequences alone is what the
+   * controller accepts while armed. With one node every node gets the same
+   * sequences and scripts; per-node programs wait for cross-node scripting
+   * (ARCHITECTURE 7.3).
    */
-  bundleFor(node) {
+  bundleFor(node, over = {}) {
     const cfg = this.config;
     const owns = (id) => this.valveOwner.get(id) === node;
     const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined && o[k] !== null).map((k) => [k, o[k]]));
@@ -507,8 +599,9 @@ export class RemoteStandController extends EventEmitter {
       valves: cfg.valves.filter((v) => owns(v.id)).map((v) => pick(v,
         ['id', 'name', 'safeState', 'abortState', 'requiresArm', 'momentary', 'momentaryMs', 'normallyOpen'])),
       sensors: cfg.sensors.filter((x) => this.sensorOwner.get(x.id) === node).map((x) => x.id),
-      safety: pick(cfg.safety || {}, ['requireArmToActuate', 'autoDisarmAfterSeconds', 'linkLoss']),
+      safety: pick(cfg.safety || {}, ['requireArmToActuate', 'autoDisarmAfterSeconds', 'linkLoss', 'abortSequenceId']),
       bangbang: (cfg.bangbang || []).filter((c) => owns(c.valve)).map((c) => pick(c, REG)),
+      autosequences: structuredClone(cfg.autosequences || []),
     };
     if (cfg.gn2Press && owns(cfg.gn2Press.valve)) stand.gn2Press = pick(cfg.gn2Press, REG);
     // The purge loop runs on the node that owns BOTH its valve and its
@@ -519,48 +612,294 @@ export class RemoteStandController extends EventEmitter {
     }
     // Coil-current feedback policy applies to every node that measures it.
     if (cfg.feedback) stand.feedback = pick(cfg.feedback, ['thresholdA', 'settleMs', 'trip']);
-    const text = JSON.stringify({ stand });
-    return { text, hash: crypto.createHash('sha256').update(text, 'utf8').digest('hex') };
+    // Step budgets for the script engine (SCRIPTING 12), when the stand sets them.
+    if (cfg.scripts) stand.scripts = pick(cfg.scripts, ['stepBudget', 'totalStepBudget']);
+    const scripts = over.scripts ?? (this.program ? this.program.files() : {});
+    const text = JSON.stringify({ stand, scripts });
+    return { text, hash: crypto.createHash('sha256').update(text, 'utf8').digest('hex'), stand, scripts };
   }
 
   /**
-   * Bring a node's configuration in line with this one, if it may be.
-   * Never pushed to a node that is ARMED or in ABORT: GC adopts what such a
-   * node is running and reports the difference (ARCHITECTURE 5.3).
+   * Bring a node's configuration in line with this one, if it may be, and say
+   * truthfully what became of it.
+   *
+   * Never sent to a node in ABORT or running a sequence (the controller would
+   * refuse, and a refusal there is a deferral, not a verdict). While ARMED it
+   * is offered once per bundle: the controller takes a change to sequences
+   * alone and refuses the rest with "disarm first", which is recorded as a
+   * deferral and retried when the node disarms. A refusal about the bundle
+   * itself (a script that does not check, a bad regulator) is recorded with
+   * its diagnostics, logged ONCE, and not retried until the config or a script
+   * changes. In every case that is not "taken", `sync` stays `differs`.
    */
   async syncBundle(node) {
-    if (!node.link.ready || !node.caps.has('bundle') || node.syncing) return;
+    if (!node.link.ready || !node.caps.has('bundle')) return;
+    // One upload at a time, but a request that arrives mid-upload (a script saved while the
+    // last bundle is still being taken) is not dropped: it runs when this one is done.
+    if (node.syncing) { node.resync = true; return; }
     let bundle;
     try { bundle = this.bundleFor(node); } catch (err) { this.log('error', `Bundle for "${node.id}": ${err.message}`, 'bundle'); return; }
     const changedTarget = node.bundleWanted !== bundle.hash;
     node.bundleWanted = bundle.hash;
-    if (node.bundleHash === bundle.hash || node.bundleRefused === bundle.hash) return;
-    if (node.armed || node.abort.active) {
-      if (changedTarget) {
-        this.log('warn', `Node "${node.id}" is running a different configuration and is ${node.armed ? 'ARMED' : 'in ABORT'} — ` +
-          'not pushing. It takes the new one when it is disarmed.', 'bundle');
+    if (node.bundleHash === bundle.hash) { node.deferred = null; node.refusal = null; return; }
+    if (node.bundleRefused === bundle.hash) return;
+
+    const defer = (reason, quiet) => {
+      const first = node.deferred?.hash !== bundle.hash || node.deferred?.reason !== reason;
+      node.deferred = { hash: bundle.hash, reason };
+      if (first && !quiet) {
+        this.log('warn', `Node "${node.id}" is running a different configuration: ${reason}. ` +
+          'It takes the new one when that is over (the Config page and the Scripts tab show it as differing until then).', 'bundle');
       }
-      return;
+      this.touchScripts();
+      this.emit('telemetry', this.snapshot());
+    };
+    if (node.abort.active) return defer('it is in ABORT', !changedTarget);
+    if (this.nodeSequence(node)) return defer('a sequence is running', !changedTarget);
+    if (node.armed) {
+      if (node.armedAttempt === bundle.hash) return;
+      node.armedAttempt = bundle.hash;
     }
+
     node.syncing = true;
     try {
-      const res = await this.ask(node, 'bundle.activate', bundle, 'gc', 5000);
+      const res = await this.ask(node, 'bundle.activate', { text: bundle.text, hash: bundle.hash }, 'gc', 5000);
       if (res.ok) {
         node.bundleHash = res.hash ?? bundle.hash;
+        node.deferred = null;
+        node.refusal = null;
+        node.armedAttempt = null;
+        // Awaited: a save answers with the sequence list the controller now has.
+        await this.refreshSequences(node);
+      } else if (res.unknown) {
+        // No answer: it may have been taken. The next frame's bundleHash says.
+        node.armedAttempt = null;
+        defer('the controller did not answer the upload', false);
+      } else if (isDeferral(res.error) && !res.diagnostics?.length) {
+        defer(res.error, false);
       } else {
         node.bundleRefused = bundle.hash;
-        this.log('error', `Node "${node.id}" refused the configuration: ${res.error}`, 'bundle');
+        node.deferred = null;
+        const diagnostics = Array.isArray(res.diagnostics) ? res.diagnostics : [];
+        node.refusal = { hash: bundle.hash, error: res.error, diagnostics, at: Date.now() };
+        // One line, however many diagnostics there are: they are on the Scripts tab, with file and line.
+        const errors = diagnostics.filter((d) => d.severity !== 'warning').length;
+        this.log('error', `Node "${node.id}" refused the configuration: ${res.error}` +
+          (errors ? ` — ${errors} problem${errors === 1 ? '' : 's'}, see the Scripts tab` : ''), 'bundle');
       }
     } finally {
       node.syncing = false;
     }
+    this.touchScripts();
     this.emit('telemetry', this.snapshot());
+    if (node.resync) { node.resync = false; await this.syncBundle(node); }
+  }
+
+  /** A node that was waiting for the stand to go idle or disarm tries again. */
+  retryDeferred(node) {
+    if (node.deferred) this.syncBundle(node);
   }
 
   /** 'in-sync' | 'differs' | null (the node does not take bundles, or is down). */
   syncState(node) {
     if (!node.link.ready || !node.caps.has('bundle') || !node.bundleWanted) return null;
     return node.bundleHash === node.bundleWanted ? 'in-sync' : 'differs';
+  }
+
+  /** Why a node differs, for the sync chip and the Scripts tab: { state, reason, refused, diagnostics }. */
+  syncDetail(node) {
+    const state = this.syncState(node);
+    const refusal = node.bundleRefused && node.bundleRefused === node.bundleWanted ? node.refusal : null;
+    const reason = state !== 'differs' ? null
+      : refusal ? refusal.error
+        : node.deferred?.hash === node.bundleWanted ? node.deferred.reason
+          : node.syncing ? 'sending to the controller'
+            : node.armed ? 'the controller is ARMED' : 'not yet sent';
+    return {
+      state, reason, refused: Boolean(refusal),
+      diagnostics: refusal ? refusal.diagnostics.length : 0,
+    };
+  }
+
+  /**
+   * Wait (up to `ms`) for every node's bundle to be settled one way or the
+   * other: taken, refused or deferred. A config save answers with what became
+   * of it, not with "saved", so the Config page never claims an application
+   * the controller did not make.
+   */
+  async settleSync(ms = 2500) {
+    const settled = () => this.nodes.every((n) => {
+      if (!n.link.ready || !n.caps.has('bundle')) return true;
+      if (n.syncing) return false;
+      const wanted = this.bundleFor(n).hash;
+      return n.bundleHash === wanted || n.bundleRefused === wanted || n.deferred?.hash === wanted;
+    });
+    const end = Date.now() + ms;
+    while (Date.now() < end && !settled()) await new Promise((r) => setTimeout(r, 25));
+    return this.nodes.filter((n) => n.link.ready && n.caps.has('bundle')).map((n) => ({ node: n.id, ...this.syncDetail(n) }));
+  }
+
+  // -------------------------------------------------------------- SCRIPTS ----
+
+  /** Bumped whenever the files, their check or the sync outcome changed: browsers refetch /api/scripts on it. */
+  touchScripts() { this.scriptsRev = (this.scriptsRev || 0) + 1; }
+
+  /** A script file changed (saved here or edited on disk): check it, and sync on the config rules. */
+  onScriptsChanged(names, how) {
+    // A save already logged its own command line; an edit made elsewhere says where it came from.
+    if (how !== 'save') this.log('info', `Scripts changed on disk: ${names.join(', ')}`, 'scripts');
+    this.touchScripts();
+    for (const n of this.nodes) { this.forgetOutcome(n); }
+    this.scriptsWork = Promise.all([
+      this.recheck(),
+      ...this.nodes.map((n) => this.syncBundle(n)),
+    ]).catch((err) => this.log('error', `Scripts: ${err.message}`, 'scripts'));
+    this.writeStub();
+    return this.scriptsWork;
+  }
+
+  /**
+   * Check a set of script files against the stand: by the connected
+   * controller when there is one (`bundle.check`, which also runs everything
+   * activation would refuse), otherwise by the local copy of the same checker.
+   * `files` overrides what is on disk, so the editor can check unsaved text.
+   */
+  async checkScripts({ files } = {}) {
+    const node = this.nodesWith('bundle')[0] ?? null;
+    const target = node ?? this.nodes[0];
+    const bundle = this.bundleFor(target, files ? { scripts: files } : {});
+    let out;
+    if (node) {
+      const res = await this.ask(node, 'bundle.check', { text: bundle.text, hash: bundle.hash }, 'gc', 10000);
+      out = res.ok
+        ? { valid: Boolean(res.valid), diagnostics: res.diagnostics || [], summary: res.summary || null, error: res.error || null }
+        : { valid: false, diagnostics: res.diagnostics || [], summary: null, error: res.error };
+      out.via = 'controller';
+    } else {
+      const checker = this.localChecker ?? (async (f, stand) => (await import('./local-check.js')).checkLocally({ root: this.root, files: f, stand }));
+      out = { ...(await checker(bundle.scripts, bundle.stand)), via: 'local' };
+    }
+    return { ...out, hash: bundle.hash, at: Date.now() };
+  }
+
+  /** Check the files on disk and keep the answer for the Scripts tab. The newest request wins. */
+  async recheck() {
+    if (!this.program) return null;
+    const mine = ++this.checkSeq;
+    let result;
+    try { result = await this.checkScripts(); }
+    catch (err) { result = { valid: false, diagnostics: [], summary: null, error: err.message, via: 'local', at: Date.now() }; }
+    if (mine !== this.checkSeq) return this.lastCheck;
+    this.lastCheck = result;
+    this.writeStub();
+    this.touchScripts();
+    this.emit('telemetry', this.snapshot());
+    return result;
+  }
+
+  /** The editor stub: every tag a script may name, from the stand config and the last good check. */
+  writeStub() {
+    if (!this.program) return;
+    try { this.program.writeStub(buildStub({ config: this.config, names: this.lastCheck?.summary?.names ?? {}, summary: this.lastCheck?.summary ?? null })); }
+    catch { /* an editor convenience; never worth a failure */ }
+  }
+
+  /** `GET /api/scripts`. */
+  scriptsStatus() {
+    const files = this.program ? this.program.list().map((f) => ({ ...f, source: this.program.read(f.name) })) : [];
+    return {
+      available: Boolean(this.program),
+      dir: this.program ? this.program.dir : null,
+      capable: this.nodes.some((n) => n.caps.has('scripts')) || this.driverName.startsWith('crio'),
+      running: this.sequencer.running,
+      rev: this.scriptsRev || 0,
+      files,
+      check: this.lastCheck,
+      sync: this.nodes.filter((n) => n.caps.has('bundle') || n.link.ready).map((n) => ({
+        node: n.id, ...this.syncDetail(n),
+        refusal: n.bundleRefused && n.bundleRefused === n.bundleWanted ? n.refusal : null,
+      })),
+    };
+  }
+
+  /**
+   * Save one script file. Refused while a sequence runs, as a config save is:
+   * the running sequence is mid-way through a program that is being
+   * executed right now. The save is a change like a config change: checked and
+   * synced (never into ABORT, a running sequence, or an armed controller that
+   * will not take it), and the answer says what became of it.
+   */
+  async saveScript(name, source, who = 'operator') {
+    if (!this.program) return { ok: false, error: 'This stand has no scripts folder' };
+    if (this.sequencer.running) return { ok: false, error: 'Cannot change scripts while a sequence is running' };
+    const res = this.program.save(name, source);
+    if (!res.ok) return res;
+    if (res.changed) this.log('command', `Script ${name} saved`, who);
+    await this.scriptsWork;
+    await this.settleSync(3000);
+    return { ...res, check: this.lastCheck, sync: this.nodes.map((n) => ({ node: n.id, ...this.syncDetail(n) })) };
+  }
+
+  /** The node that carries a name (a parameter or a rule), else the first that can. */
+  scriptNode(kind, name) {
+    const nodes = this.nodesWith('scripts');
+    return nodes.find((n) => n.frame?.[kind] && name in n.frame[kind]) ?? nodes[0] ?? null;
+  }
+
+  async setParam(name, value, source = 'operator') {
+    const node = this.scriptNode('params', name);
+    if (!node) return this.nodes.some((n) => !n.link.ready) ? { ok: false, error: 'The controller is not connected' } : notAvailable('Script parameters');
+    const v = typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
+    const res = await this.ask(node, 'param.set', { name, value: v }, source);
+    if (res.ok) this.touchScripts();
+    return res;
+  }
+
+  async ruleEnable(name, enabled, source = 'operator') {
+    const node = this.scriptNode('rules', name);
+    if (!node) return this.nodes.some((n) => !n.link.ready) ? { ok: false, error: 'The controller is not connected' } : notAvailable('Script rules');
+    return this.ask(node, 'rule.enable', { name, enabled: Boolean(enabled) }, source);
+  }
+
+  // ------------------------------------------------------------ SEQUENCES ----
+
+  /** seq.list: every sequence the active bundle defines, hidden ones included. */
+  async refreshSequences(node) {
+    if (!node.link.ready || !node.caps.has('sequences')) return;
+    const res = await this.ask(node, 'seq.list', {}, 'gc');
+    if (res.ok && Array.isArray(res.sequences)) node.seqList = res.sequences;
+    this.emit('telemetry', this.snapshot());
+  }
+
+  /** The script sequences the controllers report, in the shape the sidebar draws (config autosequences come from the config). */
+  scriptSequences() {
+    return this.nodes.flatMap((n) => n.seqList.filter((s) => s.source === 'script').map((s) => ({
+      id: s.id, name: s.label || s.name || s.id, abbrev: s.abbrev || s.label || s.id, description: s.description || '',
+      style: s.style || 'normal', requiresArm: s.requiresArm !== false, confirm: Boolean(s.confirm),
+      keybind: s.keybind || null, hidden: Boolean(s.hidden), source: 'script', node: n.id,
+    })));
+  }
+
+  /** The telemetry `sequence` block of whichever node is running one, or null. */
+  runningSequence() {
+    for (const n of this.nodes) { const s = this.nodeSequence(n); if (s) return { ...s, node: n.id }; }
+    return null;
+  }
+
+  /** The `scripts` part of the snapshot: what the Scripts tab's live column draws. */
+  programSnapshot() {
+    const out = { rev: this.scriptsRev || 0, rules: {}, vars: {}, params: {}, faults: [], sync: [] };
+    for (const n of this.nodes) {
+      const f = n.link.ready ? n.frame : null;
+      if (f) {
+        Object.assign(out.rules, f.rules || {});
+        Object.assign(out.vars, f.vars || {});
+        Object.assign(out.params, f.params || {});
+        for (const x of f.faults || []) out.faults.push({ ...x, node: n.id });
+      }
+      if (n.link.ready && n.caps.has('bundle')) out.sync.push({ node: n.id, ...this.syncDetail(n) });
+    }
+    return out;
   }
 
   // ----------------------------------------------------------------- TARE ----
@@ -798,20 +1137,129 @@ export class RemoteStandController extends EventEmitter {
         };
       },
     };
-    this.sequencer = {
-      running: false,
-      active: null,
-      ownsValve: () => false,
-      start: () => notAvailable('Sequences'),
-      stop: () => notAvailable('Sequences'),
-      sendToPanda: async () => notAvailable('Sequences'),
-      snapshot: () => ({ running: false, id: null, name: null, t: 0, duration: 0, step: 0, steps: 0 }),
+    // --- sequences: requests to the controller that runs them -------------------
+    // The sequencer lived in this process on the legacy drivers; here it is the
+    // controller's engine (script/engine.py), and this is the surface the
+    // sidebar, the recorder and index.js were written against. `snapshot()`
+    // keeps the legacy shape and is built from the telemetry `sequence` block,
+    // which is null while idle. Nothing is predicted: after a request the screen
+    // shows what the next frame (or the reply's state) says.
+    const self = this;
+    const seqNode = (id) => {
+      const ready = this.nodesWith('sequences');
+      return ready.find((n) => n.seqList.some((s) => s.id === id)) ?? ready[0] ?? null;
     };
+    const noSequenceNode = () => (this.nodes.some((n) => !n.link.ready)
+      ? { ok: false, error: `Node "${this.nodes.find((n) => !n.link.ready).id}" is not connected` }
+      : notAvailable('Sequences'));
+    const idleSequence = () => ({ running: false, id: null, name: null, t: 0, duration: 0, step: 0, steps: 0 });
+    this.sequencer = {
+      get running() { return Boolean(self.runningSequence()); },
+      /** `cfg.id` is what the recorder writes into its sequence column. */
+      get active() {
+        const r = self.runningSequence();
+        return r ? { cfg: { id: r.id, name: r.name }, source: r.source, node: r.node } : null;
+      },
+      // Whether a sequence is holding a valve is on the valve's `owner` label from the controller.
+      ownsValve: () => false,
+      start: async (id, source = 'operator') => {
+        const node = seqNode(id);
+        if (!node) return noSequenceNode();
+        const res = await this.ask(node, 'seq.start', { id }, source);
+        return res.ok ? { ok: true } : res;
+      },
+      stop: async (reason = 'Stopped by operator', source = 'operator') => {
+        const node = this.nodes.find((n) => this.nodeSequence(n)) ?? this.nodesWith('sequences')[0];
+        if (!node) return noSequenceNode();
+        const res = await this.ask(node, 'seq.stop', { reason }, source);
+        return res.ok ? { ok: true } : res;
+      },
+      /**
+       * Answer a hold point. The token is the one the telemetry showed when the
+       * button was drawn; the controller refuses one that is not the CURRENT
+       * hold's, so a stale click cannot release a later hold.
+       */
+      proceed: async ({ token } = {}, source = 'operator') => {
+        if (typeof token !== 'string' || !token) return { ok: false, error: 'A hold point needs its token (reload the page)' };
+        const node = this.nodes.find((n) => this.nodeSequence(n)) ?? this.nodesWith('sequences')[0];
+        if (!node) return noSequenceNode();
+        const res = await this.ask(node, 'seq.proceed', { token }, source);
+        return res.ok ? { ok: true } : res;
+      },
+      // PANDA stored one sequence at a time and ran it itself. The controller runs every sequence.
+      sendToPanda: async () => ({ ok: false, error: 'Sending a sequence to the PANDA is not used on the cRIO driver: every sequence runs on the controller' }),
+      snapshot: () => {
+        const r = self.runningSequence();
+        if (!r) return idleSequence();
+        const h = r.hold;
+        return {
+          running: true, id: r.id, name: r.name, style: r.style, source: r.source, t: r.t,
+          hold: h ? { label: h.label, waited: h.waited, timeout: h.timeout, kind: h.kind, token: h.token } : null,
+          gates: r.gates ?? 0, duration: r.duration, step: r.step, steps: r.steps, nextAt: r.nextAt,
+          file: r.file, line: r.line, waiting: r.waiting, stack: r.stack ?? [], guards: r.guards ?? [],
+        };
+      },
+    };
+
+    // --- the COPV Press Tool, as a script with hold points (MIGRATION_PLAN 3.8) ---
+    // The legacy tool was press-step.js: a click is one setpoint step of the GN2
+    // loop, ended by the server on target or timeout. On the cRIO the same walk
+    // is the script sequence `copv_press`: each step is a `hold_point` (the
+    // operator's Proceed), then the loop is enabled to that step's target and the
+    // sequence waits for the bus. So `pressStep` here is a thin ADAPTER over the
+    // sequencer rather than a second state machine: start() starts the sequence
+    // or answers its hold point, stop() and vent() are the tool's own safe-side
+    // actions (sequence halted, GN2 loop off, GROUND GN2 PRESS shut, and for vent
+    // GN2 VENT open), and snapshot() reports the sequence in the fields the panel
+    // reads. The panel itself talks to the sequence directly (sequence start and
+    // proceed routes) and uses this only for stop, vent and the target/step it
+    // shows, which the script publishes as the variables copv_target, copv_step
+    // and copv_steps.
+    const scriptVar = (name) => {
+      for (const n of this.nodes) if (n.link.ready && n.frame?.vars && name in n.frame.vars) return n.frame.vars[name];
+      return null;
+    };
+    const hasCopv = () => this.scriptSequences().some((s) => s.id === COPV_SEQUENCE);
+    const copvRunning = () => { const r = this.runningSequence(); return r && r.id === COPV_SEQUENCE ? r : null; };
     this.pressStep = {
-      start: () => notAvailable('The COPV press step'),
-      stop: () => notAvailable('The COPV press step'),
-      vent: () => notAvailable('The COPV press step'),
-      snapshot: () => ({ available: false, valve: null, isolation: null, sensor: null, vent: null, maxStepMs: 0, active: null, last: null }),
+      start: async (_args, source = 'operator') => {
+        if (!hasCopv()) return notAvailable('The COPV press sequence');
+        const r = copvRunning();
+        if (!r) return this.sequencer.start(COPV_SEQUENCE, source);
+        if (r.hold?.kind !== 'point') return { ok: false, error: 'The COPV press sequence is not at a hold point' };
+        return this.sequencer.proceed({ token: r.hold.token }, source);
+      },
+      stop: async (reason = 'stopped by operator', source = 'operator') => {
+        if (copvRunning()) await this.sequencer.stop(reason, source);
+        const cfg = this.config.gn2Press;
+        if (cfg) {
+          if (this.gn2Press.snapshot().enabled) await this.gn2Press.set({ enabled: false }, source);
+          const iso = cfg.isolationValve;
+          if (iso && this.valveStates[iso] !== undefined && this.valveStates[iso] !== 'closed') await this.commandValve(iso, 'closed', { source });
+        }
+        return { ok: true };
+      },
+      vent: async (source = 'operator') => {
+        await this.pressStep.stop('vent', source);
+        if (!this.configStore.valve(VENT_VALVE)) return { ok: false, error: `This stand has no ${VENT_VALVE} valve` };
+        return this.commandValve(VENT_VALVE, 'open', { source });
+      },
+      snapshot: () => {
+        const loop = this.gn2Press.snapshot();
+        if (!loop.available || !hasCopv()) {
+          return { available: false, valve: null, isolation: null, sensor: null, vent: null, maxStepMs: 0, active: null, last: null };
+        }
+        const r = copvRunning();
+        return {
+          available: true, script: true, sequence: COPV_SEQUENCE,
+          valve: loop.valve, isolation: loop.isolationValve, sensor: loop.sensor, vent: VENT_VALVE,
+          maxStepMs: 0, active: null, last: null,
+          running: Boolean(r),
+          hold: r?.hold?.kind === 'point' ? { label: r.hold.label, token: r.hold.token, waited: r.hold.waited } : null,
+          target: scriptVar('copv_target'), step: scriptVar('copv_step'), steps: scriptVar('copv_steps'),
+          confirm: Boolean(this.scriptSequences().find((s) => s.id === COPV_SEQUENCE)?.confirm),
+        };
+      },
     };
     // The GOX purge loop is the `goxPurge` block, with the legacy card's body
     // and snapshot shape on this side (public/js/gox-purge.js is unchanged).
@@ -947,8 +1395,10 @@ export class RemoteStandController extends EventEmitter {
       // The scan's own timing, from the controller's telemetry (PROTOCOL 4.1).
       scan: node.link.ready && f?.scan ? f.scan : null,
       caps,
-      // Whether the controller is running the configuration on this screen.
+      // Whether the controller is running the configuration on this screen,
+      // and why not when it is not (a refusal, or waiting for disarm / idle).
       sync: this.syncState(node),
+      syncReason: this.syncDetail(node).reason,
       droppedFrames: f?.link?.droppedFrames ?? null,
     };
   }
@@ -1016,6 +1466,8 @@ export class RemoteStandController extends EventEmitter {
       t: Date.now(),
       armed: this.armed,
       armedAt: this.armedAt,
+      // ARM is the relay that powers the valve channels: disarmed, nothing can be energized (screens lock those controls).
+      armPower: true,
       abort: this.abortState,
       alerts: { ...this.alertsMuted },
       driver: this.driverStatus(),
@@ -1024,6 +1476,10 @@ export class RemoteStandController extends EventEmitter {
       controllers,
       tankLevelTares: { ...this.tankLevelTares },
       sequence: this.sequencer.snapshot(),
+      // Script sequences the controller reports (the config's autosequences come from the config).
+      scriptSequences: this.scriptSequences(),
+      // Rules, trips, variables, parameters, faults and sync state: the Scripts tab's live column.
+      program: this.programSnapshot(),
       pressStep: this.pressStep.snapshot(),
       gn2Press: this.gn2Press.snapshot(),
       goxPurge: this.goxPurge.snapshot(),

@@ -9,6 +9,7 @@ import { bus } from './bus.js';
 import { $, el, clear, icon, fmtDuration, fmtBytes, fmtValue, fmtClock, confirmAction, promptAction, shiftGate, setShiftRequired, toast, valueWidthCh } from './util.js';
 import { currentTheme, toggleTheme, applyConfigDefault } from './theme.js';
 import { KEY_RESERVED, keyLabel } from './seq-model.js';
+import { visibleSequences, sequenceSignature, holdPoint, sequenceStatusLine } from './scripts-model.js';
 import { mountAlerts } from './alerts.js';
 import { mountTimers, openTimerDialog } from './timers.js';
 import { mountCopvPress, openCopvPressDialog } from './copv-press.js';
@@ -157,7 +158,7 @@ export function mountHeader(activePage) {
  */
 function handleSequenceKey(e) {
   if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.modal-backdrop')) return false;
-  const seq = bus.config.autosequences.find((s) => s.keybind === e.code && !s.hidden && !KEY_RESERVED[e.code]);
+  const seq = visibleSequences(bus.sequences()).find((s) => s.keybind === e.code && !KEY_RESERVED[e.code]);
   if (!seq) return false;
   e.preventDefault();
   if (e.repeat) return true;
@@ -289,7 +290,8 @@ function updateHeaderStatus() {
   }
 
   if (s.sequence.running) {
-    chips.push(chip(`${s.sequence.name}  T+${s.sequence.t.toFixed(1)}`, 'warn', true));
+    const held = holdPoint(s.sequence);
+    chips.push(chip(`${s.sequence.name}  T+${s.sequence.t.toFixed(1)}${held ? '  HOLD' : ''}`, 'warn', true));
   }
   // No REC chip: the log control a few inches to the left says the same thing
   // with the file name attached, and two indicators for one fact is how a
@@ -430,8 +432,9 @@ function syncTitle(dev) {
   if (!dev.connected || !dev.sync) return [];
   return dev.sync === 'in-sync'
     ? ['configuration: in sync with this screen']
-    : ['configuration: DIFFERS from this screen. The controller keeps running its own until it is',
-       'disarmed and out of ABORT, then takes this one.'];
+    : ['configuration: DIFFERS from this screen. The controller keeps running its own program.',
+       dev.syncReason ? `Why: ${dev.syncReason}` : 'It takes this one when it is disarmed, idle and out of ABORT.',
+       'The Scripts tab on the Config page has the detail.'];
 }
 
 /** The scan-timing lines of a controller node's chip tooltip. */
@@ -1392,23 +1395,28 @@ function renderSequenceList() {
   if (!host) return;
   clear(host);
 
-  for (const seq of bus.config.autosequences.filter((s) => !s.hidden)) {
+  const visible = visibleSequences(bus.sequences());
+  renderedSequences = sequenceSignature(visible);
+  for (const seq of visible) {
     host.append(el('button.seq-btn', {
       // Every sequence needs SHIFT: even the ones that only ever safe the
       // stand run a timeline, and starting one by mis-clicking a list is how
       // a purge fires during a fill.
       dataset: { style: seq.style, seqId: seq.id, needsShift: 'true' },
-      title: `${seq.description || seq.name}\n${seq.usePandaAutosequencer ? 'Runs on Panda. Stop disarms and safes the stand.\n' : ''}Hold SHIFT and click to run.${seq.keybind ? ` Or hold SHIFT and press ${keyLabel(seq.keybind)}.` : ''}`,
+      title: `${seq.description || seq.name}\n${seq.source === 'script' ? 'A StandScript sequence, running on the controller.\n' : ''}${seq.usePandaAutosequencer && seq.source !== 'script' ? 'Runs on Panda. Stop disarms and safes the stand.\n' : ''}Hold SHIFT and click to run.${seq.keybind ? ` Or hold SHIFT and press ${keyLabel(seq.keybind)}.` : ''}`,
       onclick: (e) => runSequence(seq, e),
     },
       el('span.seq-dot'),
       el('span', { text: seq.name }),
       seq.keybind && !KEY_RESERVED[seq.keybind] ? el('kbd.seq-key', { text: keyLabel(seq.keybind) }) : null,
-      el('span.seq-meta', { text: seq.duration ? `${seq.duration.toFixed(0)}s` : '' })
+      el('span.seq-meta', { text: seq.source === 'script' ? 'script' : seq.duration ? `${seq.duration.toFixed(0)}s` : '' })
     ));
   }
   updateSidebar();   // apply the current interlocks to the fresh buttons
 }
+
+/** What the sequence list was last built from, so a controller that reports new script sequences redraws it. */
+let renderedSequences = null;
 
 /** Why a sequence cannot start right now (the sidebar button is disabled for the same reasons), or null. */
 function sequenceBlock(seq, s) {
@@ -1416,6 +1424,14 @@ function sequenceBlock(seq, s) {
   if (s.abort.active) return 'ABORT is latched';
   if (seq.requiresArm && !s.armed) return 'the stand is not ARMED';
   return null;
+}
+
+/** PROCEED on a hold point: SHIFT held, and the token of the hold on the screen. */
+function proceedHold(event) {
+  const token = event.currentTarget?.dataset?.token;
+  if (!token) { toast('No hold point to proceed from', 'warn', 2400); return; }
+  if (!shiftGate(event, 'proceed past the hold point')) return;
+  return bus.proceedSequence(token);
 }
 
 function runSequence(seq, event) {
@@ -1427,9 +1443,10 @@ async function startSequenceFlow(seq) {
   if (seq.confirm) {
     const ok = await confirmAction({
       title: `Run "${seq.name}"?`,
-      message: seq.description
-        ? `${seq.description}\n\nDuration ~${seq.duration.toFixed(0)} s.`
-        : `This sequence runs for about ${seq.duration.toFixed(0)} s.`,
+      // A script sequence has no fixed duration: it waits for conditions and operators.
+      message: [seq.description, Number.isFinite(seq.duration) && seq.duration > 0
+        ? `Duration ~${seq.duration.toFixed(0)} s.`
+        : seq.source === 'script' ? 'A script sequence: its length depends on what it waits for.' : null].filter(Boolean).join('\n\n'),
       confirmLabel: `RUN ${seq.abbrev}`,
       danger: seq.style === 'danger',
     });
@@ -1730,6 +1747,9 @@ function updateSidebar() {
           ),
           el('div.sr-bar', {}, el('i#sr-fill')),
           el('div.sr-hold.hidden#sr-hold'),
+          // A hold_point waits for this. SHIFT like starting a sequence: it
+          // moves the stand away from the state it is holding in.
+          el('button.btn.wide.accent.hidden#sr-proceed', { text: 'PROCEED', onclick: (e) => proceedHold(e) }),
           el('button.btn.wide.sm.danger', {
             html: `${icon('stop', 13)} STOP SEQUENCE`,
             onclick: () => bus.stopSequence(),
@@ -1742,12 +1762,21 @@ function updateSidebar() {
       if (fill) fill.style.width = `${pct}%`;
       // A blocking gate check is holding the clock.
       const hold = $('#sr-hold');
-      const h = s.sequence.hold;
+      const status = sequenceStatusLine(s.sequence);
       if (hold) {
-        hold.classList.toggle('hidden', !h);
-        hold.textContent = h
-          ? `HOLD · ${h.label} · ${h.waited.toFixed(1)}${h.timeout ? ` / ${h.timeout}` : ''} s`
-          : '';
+        hold.classList.toggle('hidden', !status);
+        hold.textContent = status;
+      }
+      // The button carries the token of the hold it was drawn for. The next
+      // frame redraws it, and the controller refuses a token that is no longer
+      // the current hold's, so a stale click cannot release a later hold.
+      const proceed = $('#sr-proceed');
+      const point = holdPoint(s.sequence);
+      if (proceed) {
+        proceed.classList.toggle('hidden', !point);
+        proceed.dataset.token = point?.token ?? '';
+        proceed.disabled = !bus.connected || !point;
+        proceed.dataset.needsShift = 'true';
       }
     } else if (running.dataset.seq) {
       running.dataset.seq = '';
@@ -1755,8 +1784,15 @@ function updateSidebar() {
     }
   }
 
+  // The controller may report script sequences after the page is up (a bundle
+  // was activated, a script saved): redraw the list when the set changes.
+  const merged = bus.sequences();
+  if ($('#seq-list') && sequenceSignature(visibleSequences(merged)) !== renderedSequences) {
+    renderSequenceList();
+    return;
+  }
   for (const btn of document.querySelectorAll('.seq-btn')) {
-    const seq = bus.config.autosequences.find((x) => x.id === btn.dataset.seqId);
+    const seq = merged.find((x) => x.id === btn.dataset.seqId);
     if (!seq) continue;
     btn.disabled = Boolean(sequenceBlock(seq, s));
   }

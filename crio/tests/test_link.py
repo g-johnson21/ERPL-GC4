@@ -30,7 +30,7 @@ class FramingAndHelloTests(unittest.TestCase):
         self.assertEqual(res["proto"], PROTO)
         self.assertEqual(res["node"], "gse")
         self.assertEqual(res["stand"], "Test")
-        self.assertEqual(res["caps"], ["valves", "arm", "abort", "blocks", "bundle"])
+        self.assertEqual(res["caps"], ["valves", "arm", "abort", "blocks", "bundle", "sequences", "scripts"])
         self.assertIs(res["armed"], False)
         self.assertIn("time", res)
 

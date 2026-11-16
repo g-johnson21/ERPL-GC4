@@ -38,10 +38,13 @@ class GateTests(unittest.TestCase):
         self.assertTrue(stand.gate("SV-PRESS", "closed", "op", clock())[0])
         self.assertEqual(stand.outputs["SV-PRESS"], "closed")
 
-    def test_a_valve_that_does_not_require_arm_moves_while_disarmed(self):
+    def test_a_valve_that_does_not_require_arm_still_cannot_be_energized_disarmed(self):
         stand, clock = make_stand()
-        self.assertTrue(stand.gate("SV-VENT", "closed", "op", clock())[0])
-        self.assertEqual(stand.outputs["SV-VENT"], "closed")
+        # SV-VENT is normally open: closing it energizes the coil, and the ARM relay feeds every coil.
+        ok, err = stand.gate("SV-VENT", "closed", "op", clock())
+        self.assertEqual((ok, err), (False, "stand is DISARMED - valve power is off"))
+        self.assertEqual(stand.outputs["SV-VENT"], "open")
+        self.assertTrue(stand.gate("SV-VENT", "open", "op", clock())[0], "de-energizing is always accepted")
 
     def test_arming_permits_the_move_and_records_who_and_when(self):
         stand, clock = make_stand()
@@ -62,15 +65,15 @@ class GateTests(unittest.TestCase):
         self.assertEqual(stand.last["SV-PRESS"]["at"], at)
         self.assertEqual(stand.last["SV-PRESS"]["src"], "other")
 
-    def test_disarming_does_not_move_valves(self):
+    def test_disarming_drops_valve_power(self):
         stand, clock = make_stand()
         stand.armed = True
         stand.gate("SV-PRESS", "open", "op", clock())
         stand.ops["arm"]({"armed": False}, "op", clock())
         self.assertFalse(stand.armed)
-        self.assertEqual(stand.outputs["SV-PRESS"], "open")
+        self.assertEqual(stand.outputs["SV-PRESS"], "closed", "the relay opened: the valve fell shut")
 
-    def test_safe_all_drives_every_valve_safe_and_never_needs_arm(self):
+    def test_safe_all_drives_every_valve_safe_and_needs_no_power(self):
         stand, clock = make_stand()
         stand.armed = True
         stand.gate("SV-PRESS", "open", "op", clock())
@@ -119,7 +122,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(frame["SV-PRESS"]["state"], "closed")
 
     def test_caps_list_only_what_is_implemented(self):
-        self.assertEqual(Stand.caps, ("valves", "arm", "abort", "blocks", "bundle"))
+        self.assertEqual(Stand.caps, ("valves", "arm", "abort", "blocks", "bundle", "sequences", "scripts"))
 
 
 if __name__ == "__main__":

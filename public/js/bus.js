@@ -9,6 +9,7 @@
  */
 import { toast } from './util.js';
 import { MAX_WINDOW_S } from './spark.js';
+import { mergeSequences } from './scripts-model.js';
 
 class Bus {
   constructor() {
@@ -308,6 +309,18 @@ class Bus {
   startSequence(id) { return this.post('/api/sequence/start', { id }); }
   stopSequence() { return this.post('/api/sequence/stop'); }
   /**
+   * Answer a hold point with the token of the hold the screen was showing. The
+   * controller refuses a token that is not the CURRENT hold's, so a click on a
+   * button that outlived its hold releases nothing.
+   */
+  proceedSequence(token) { return this.post('/api/sequence/proceed', { token }); }
+  /** A script parameter, within its declared limits. */
+  setParam(name, value) { return this.post('/api/params', { name, value }); }
+  /** A script rule or @when on or off (disarmed only; the controller decides). */
+  setRuleEnabled(name, enabled) { return this.post('/api/rules/enable', { name, enabled }); }
+  /** The sequences an operator can start: config autosequences plus script sequences the controller reports. */
+  sequences() { return mergeSequences(this.config?.autosequences, this.state?.scriptSequences); }
+  /**
    * Simulator-only controls: the hand valves and regulators a person at the
    * pad would turn. `sim` is null on hardware, and every screen that offers
    * these checks it first.
@@ -543,6 +556,13 @@ class Bus {
     // command source on a solenoid the board is pulsing.
     const owner = this.valveOwner(valveId);
     if (owner) return { ok: false, reason: `Driven by bang-bang (${owner.name}) — disable it to command by hand`, bb: true };
+    // Where ARM is a relay that powers every valve channel (the cRIO drivers
+    // say so in the snapshot), no coil can be energized disarmed: opening a
+    // normally-closed valve or closing a normally-open one is refused whatever
+    // its requiresArm says, even toward a safe state.
+    if (this.state.armPower && !this.state.armed && toState === (valve.normallyOpen ? 'closed' : 'open')) {
+      return { ok: false, reason: 'Disarmed: valve power is off' };
+    }
     if (toState === valve.safeState) return { ok: true };
     if (this.state.abort.active) return { ok: false, reason: 'Stand is in ABORT' };
     if (this.config.safety.requireArmToActuate && valve.requiresArm && !this.state.armed) {

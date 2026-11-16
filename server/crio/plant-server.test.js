@@ -114,6 +114,30 @@ test('a valve image drives the physics, and only valves that changed are touched
   assert.deepEqual(calls, [['SV-LOXBB', 'open']]);
 });
 
+test("with the ARM relay open the plant applies every valve's de-energized state, whatever the image says", async (t) => {
+  const plant = await startPlant(t);
+  const c = await connect(t, plant);
+  c.send({ op: 'hello', id: 1, args: {} });
+  await c.reply(1);
+  const normallyOpen = draco.valves.find((v) => v.normallyOpen);
+  assert.ok(normallyOpen, 'the Draco config has a normally-open vent');
+
+  c.send({ op: 'valves', args: { valves: { 'SV-LOXBB': 'open', [normallyOpen.id]: 'closed' }, arm: true } });
+  await until(() => plant.driver.valveState.get('SV-LOXBB') === 'open');
+  assert.equal(plant.driver.valveState.get(normallyOpen.id), 'closed');
+
+  // The relay opens: the image still says energized, the plant ignores it.
+  c.send({ op: 'valves', args: { valves: { 'SV-LOXBB': 'open', [normallyOpen.id]: 'closed' }, arm: false } });
+  await until(() => plant.driver.valveState.get('SV-LOXBB') === 'closed');
+  assert.equal(plant.driver.valveState.get('SV-LOXBB'), 'closed', 'a normally-closed valve falls shut');
+  assert.equal(plant.driver.valveState.get(normallyOpen.id), 'open', 'a normally-open valve falls open');
+
+  // Power back: the image is taken up again.
+  c.send({ op: 'valves', args: { valves: { 'SV-LOXBB': 'open', [normallyOpen.id]: 'closed' }, arm: true } });
+  await until(() => plant.driver.valveState.get('SV-LOXBB') === 'open');
+  assert.equal(plant.driver.valveState.get(normallyOpen.id), 'closed');
+});
+
 test('sim.set works the hand valves and regulators, and refuses nonsense', async (t) => {
   const plant = await startPlant(t);
   const c = await connect(t, plant);

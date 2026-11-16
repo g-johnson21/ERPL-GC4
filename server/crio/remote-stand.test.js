@@ -135,7 +135,7 @@ test('snapshot() has every field StandController.snapshot() has, in the same sha
   const snap = stand.snapshot();
 
   for (const key of Object.keys(realSnap)) assert.ok(key in snap, `snapshot is missing "${key}"`);
-  assert.deepEqual(Object.keys(snap).filter((k) => !(k in realSnap)), ['nodes']);
+  assert.deepEqual(Object.keys(snap).filter((k) => !(k in realSnap)), ['armPower', 'scriptSequences', 'program', 'nodes']);
 
   assert.deepEqual(Object.keys(snap.valves), Object.keys(realSnap.valves));
   assert.deepEqual(Object.keys(snap.sensors), Object.keys(realSnap.sensors));
@@ -331,14 +331,16 @@ test('features the controller does not have yet say so instead of crashing or pr
     bangbang: await stand.bangbang.set('bb-1', { enabled: true }),
     seqStart: await stand.sequencer.start('seq-1'),
     seqStop: await stand.sequencer.stop('x'),
-    panda: await stand.sequencer.sendToPanda('seq-1'),
     pressStart: await stand.pressStep.start({ target: 100 }),
-    pressVent: await stand.pressStep.vent('op'),
   };
   for (const [name, r] of Object.entries(results)) {
     assert.equal(r.ok, false, name);
     assert.match(r.error, /not available on the cRIO driver yet/, name);
   }
+  // The PANDA has no part in a cRIO stand: said plainly, not as "yet".
+  const panda = await stand.sequencer.sendToPanda('seq-1');
+  assert.equal(panda.ok, false);
+  assert.match(panda.error, /not used on the cRIO driver/);
   assert.equal(stand.sequencer.running, false);
   assert.equal(stand.bangbang.ownedValves().size, 0);
 });
@@ -514,6 +516,7 @@ test('a recording written from node telemetry has the existing CSV format', asyn
 // ------------------------------------------- phase 2: abort, bundle, blocks ----
 
 const FULL = ['valves', 'arm', 'abort', 'blocks', 'bundle'];
+const SEQ = [...FULL, 'sequences', 'scripts'];
 
 /** A block the way the controller reports it in `blocks`. */
 function block(over = {}) {
@@ -579,7 +582,9 @@ test('the configuration is pushed to a disarmed node and the sync state follows 
   assert.deepEqual(bundle.stand.valves.map((v) => v.id), ['V1', 'V2']);
   assert.deepEqual(bundle.stand.sensors, ['P1', 'P2']);
   assert.equal(bundle.stand.bangbang[0].id, 'bb-1');
-  assert.equal(bundle.stand.autosequences, undefined, 'only what the controller acts on belongs in the bundle');
+  assert.deepEqual(bundle.stand.autosequences, [], 'autosequences run on the controller, so they are in the bundle');
+  assert.deepEqual(bundle.scripts, {}, 'no program store, no scripts');
+  assert.equal(bundle.stand.alerts, undefined, 'alert bounds and the UI are not');
   assert.equal(stand.snapshot().driver.devices[0].sync, 'in-sync');
 
   // The controller reports a different hash: the screen must say so.
@@ -587,7 +592,7 @@ test('the configuration is pushed to a disarmed node and the sync state follows 
   assert.equal(stand.snapshot().driver.devices[0].sync, 'differs');
 });
 
-test('a configuration is never pushed to an armed node, and goes when it disarms', async () => {
+test('an armed node is offered the bundle once; a disarm-first answer is a deferral, retried on disarm', async () => {
   const config = makeConfig();
   const link = new FakeLink('gse', FULL);
   link.up = function up() {
@@ -595,16 +600,53 @@ test('a configuration is never pushed to an armed node, and goes when it disarms
     this.hello = { controller: 'fake', node: this.id, caps: this.caps, armed: true, bundleHash: 'old' };
     this.emit('ready', this.hello);
   };
+  link.handler = (op) => (op === 'bundle.activate'
+    ? { re: 1, ok: false, error: 'cannot activate a configuration while ARMED - disarm first (only changes to sequences may be activated while armed)' }
+    : { re: 1, ok: true });
   const stand = new RemoteStandController(fakeStore(config), [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(), { station: 'lap' });
   await stand.start();
   stand.clock.stop();
-  assert.equal(link.requests.filter((r) => r.op === 'bundle.activate').length, 0);
-  assert.equal(stand.snapshot().driver.devices[0].sync, 'differs');
-  assert.ok(stand.events.some((e) => /different configuration and is ARMED/.test(e.message)));
-
-  link.emit('telemetry', frame({ armed: false, bundleHash: 'old' }));
   await new Promise((r) => setImmediate(r));
-  assert.equal(link.requests.filter((r) => r.op === 'bundle.activate').length, 1);
+  const sends = () => link.requests.filter((r) => r.op === 'bundle.activate').length;
+  assert.equal(sends(), 1, 'offered once while armed: the controller takes sequence-only changes');
+  const dev = () => stand.snapshot().driver.devices[0];
+  assert.equal(dev().sync, 'differs');
+  assert.match(dev().syncReason, /ARMED/);
+  assert.equal(stand.syncDetail(stand.nodes[0]).refused, false, 'a deferral is not a verdict');
+  assert.ok(stand.events.some((e) => /different configuration/.test(e.message)));
+
+  for (let i = 2; i < 6; i++) link.emit('telemetry', frame({ seq: i, armed: true, bundleHash: 'old' }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sends(), 1, 'not offered again every frame');
+
+  link.handler = () => ({ re: 1, ok: true });
+  link.emit('telemetry', frame({ seq: 9, armed: false, bundleHash: 'old' }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sends(), 2, 'goes when it disarms');
+  assert.equal(dev().sync, 'in-sync');
+});
+
+test('a node that is running a sequence or in ABORT is not sent a bundle; it goes when that ends', async () => {
+  const config = makeConfig();
+  const link = new FakeLink('gse', SEQ);
+  link.up = function up() {
+    this.ready = true;
+    this.hello = { controller: 'fake', node: this.id, caps: this.caps, bundleHash: 'old' };
+    this.emit('ready', this.hello);
+  };
+  const stand = new RemoteStandController(fakeStore(config), [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(), { station: 'lap' });
+  link.start = () => {};
+  await stand.start();
+  stand.clock.stop();
+  link.emit('telemetry', frame({ seq: 1, bundleHash: 'old', sequence: { running: true, id: 's', name: 'S', source: 'script', t: 1, hold: null } }));
+  link.up();
+  await new Promise((r) => setImmediate(r));
+  const sends = () => link.requests.filter((r) => r.op === 'bundle.activate').length;
+  assert.equal(sends(), 0);
+  assert.match(stand.syncDetail(stand.nodes[0]).reason, /sequence is running/);
+  link.emit('telemetry', frame({ seq: 2, bundleHash: 'old', sequence: null }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sends(), 1);
 });
 
 test('a refused configuration is logged once and not re-sent in a loop', async () => {
@@ -995,4 +1037,194 @@ test('a coil-current drill is a sim.feedback request, and needs a node with the 
 
   const noSim = await make({}, PHASE2);
   assert.match((await noSim.stand.simCommand({ id: 'V1', amps: 0 })).error, /no simulator controls/);
+});
+
+// ----------------------------------------------- sequences and scripts ----
+
+const seqFrame = (over = {}) => ({
+  running: true, id: 'seq-1', name: 'One', style: 'danger', source: 'timeline', t: 1.5,
+  hold: null, gates: 0, duration: 10, step: 3, steps: 9, nextAt: 2, file: 'stand.json', line: 0, waiting: 'at T+2.00', stack: ['seq-1'], guards: [],
+  ...over,
+});
+
+async function makeSeq(over = {}, handler) {
+  const config = makeConfig(over);
+  const link = new FakeLink('gse', SEQ);
+  if (handler) link.handler = handler;
+  const stand = new RemoteStandController(fakeStore(config), [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(), { station: 'lap' });
+  await stand.start();
+  stand.clock?.stop();
+  await new Promise((r) => setImmediate(r));
+  return { stand, link, config };
+}
+
+test('the sequencer adapter: legacy snapshot shape from the telemetry block, null is idle', async () => {
+  const { stand, link } = await makeSeq();
+  assert.equal(stand.sequencer.running, false);
+  assert.deepEqual(stand.snapshot().sequence, { running: false, id: null, name: null, t: 0, duration: 0, step: 0, steps: 0 });
+  link.emit('telemetry', frame({ seq: 2, sequence: seqFrame() }));
+  const q = stand.snapshot().sequence;
+  assert.equal(stand.sequencer.running, true);
+  assert.equal(stand.sequencer.active.cfg.id, 'seq-1', 'the recorder reads active.cfg.id');
+  for (const k of ['running', 'id', 'name', 't', 'duration', 'step', 'steps', 'hold', 'gates', 'nextAt']) assert.ok(k in q, k);
+  assert.equal(q.step, 3);
+  link.emit('telemetry', frame({ seq: 3, sequence: null }));
+  assert.equal(stand.sequencer.running, false);
+  assert.equal(stand.sequencer.active, null);
+});
+
+test('sequencer.start / stop / proceed are requests to the controller; refusals come back as they are said', async () => {
+  const { stand, link } = await makeSeq({}, (op) => (op === 'seq.start' ? { re: 1, ok: false, error: '"One" requires the stand to be ARMED' } : { re: 1, ok: true }));
+  let res = await stand.sequencer.start('seq-1', 'operator');
+  assert.equal(res.ok, false);
+  assert.match(res.error, /ARMED/);
+  assert.deepEqual(link.requests.find((r) => r.op === 'seq.start').args, { id: 'seq-1' });
+  assert.match(link.requests.find((r) => r.op === 'seq.start').opts.src, /^operator@lap$/);
+  res = await stand.sequencer.stop('because', 'operator');
+  assert.equal(res.ok, true);
+  assert.deepEqual(link.requests.find((r) => r.op === 'seq.stop').args, { reason: 'because' });
+  assert.equal((await stand.sequencer.proceed({}, 'operator')).ok, false, 'no token, no request');
+  assert.equal(link.requests.filter((r) => r.op === 'seq.proceed').length, 0);
+  assert.match((await stand.sequencer.sendToPanda('x')).error, /not used on the cRIO driver/);
+});
+
+test('hold point: proceed sends the token telemetry showed, and the controller\'s stale-token refusal is returned', async () => {
+  const { stand, link } = await makeSeq({}, (op, args) => (op === 'seq.proceed' && args.token !== 'h2'
+    ? { re: 1, ok: false, error: 'stale token' } : { re: 1, ok: true }));
+  link.emit('telemetry', frame({ seq: 2, sequence: seqFrame({ source: 'script', hold: { label: 'Go?', waited: 1, timeout: 0, kind: 'point', token: 'h2' } }) }));
+  const h = stand.snapshot().sequence.hold;
+  assert.equal(h.kind, 'point');
+  assert.equal(h.token, 'h2');
+  assert.equal((await stand.sequencer.proceed({ token: h.token }, 'operator')).ok, true);
+  assert.deepEqual(link.requests.filter((r) => r.op === 'seq.proceed').at(-1).args, { token: 'h2' });
+  const stale = await stand.sequencer.proceed({ token: 'h1' }, 'operator');
+  assert.equal(stale.ok, false);
+  assert.match(stale.error, /stale/);
+});
+
+test('script sequences the controller lists reach the snapshot, hidden ones with their flag', async () => {
+  const { stand } = await makeSeq({}, (op) => (op === 'seq.list'
+    ? { re: 1, ok: true, sequences: [
+      { id: 'seq-a', label: 'A', source: 'timeline', hidden: false },
+      { id: 'copv_press', label: 'COPV press', source: 'script', requiresArm: true, confirm: true, hidden: false, abbrev: 'COPV' },
+      { id: 'secret', label: 'Secret', source: 'script', hidden: true },
+    ] } : { re: 1, ok: true }));
+  const list = stand.snapshot().scriptSequences;
+  assert.deepEqual(list.map((s) => s.id), ['copv_press', 'secret'], 'timeline sequences come from the config, not here');
+  assert.equal(list[0].name, 'COPV press');
+  assert.equal(list[0].confirm, true);
+  assert.equal(list[1].hidden, true);
+});
+
+test('the bundle carries autosequences, the abort sequence id and the script files; stand has nothing volatile', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-rs-scripts-'));
+  const { ProgramStore } = await import('./program-store.js');
+  try {
+    fs.writeFileSync(path.join(dir, 'a.py'), 'from standscript import *\n');
+    const store = new ProgramStore(dir, { watch: false });
+    const config = makeConfig({
+      safety: { requireArmToActuate: true, abortSequenceId: 'seq-abort' },
+      autosequences: [{ id: 'seq-abort', name: 'ABORT', steps: [] }],
+    });
+    const link = new FakeLink('gse', SEQ);
+    const stand = new RemoteStandController(fakeStore(config), [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(), { programStore: store, localChecker: async () => ({ valid: true, diagnostics: [], summary: null, error: null }) });
+    await stand.start();
+    stand.clock?.stop();
+    const a = stand.bundleFor(stand.nodes[0]);
+    const b = stand.bundleFor(stand.nodes[0]);
+    assert.equal(a.text, b.text, 'deterministic: no timestamps');
+    const parsed = JSON.parse(a.text);
+    assert.deepEqual(parsed.scripts, { 'a.py': 'from standscript import *\n' });
+    assert.equal(parsed.stand.safety.abortSequenceId, 'seq-abort');
+    assert.equal(parsed.stand.autosequences[0].id, 'seq-abort');
+    assert.equal(parsed.scripts && parsed.stand.scripts, undefined);
+    // a changed script changes the hash
+    fs.writeFileSync(path.join(dir, 'a.py'), 'from standscript import *\n# edit\n');
+    store.readAll();
+    assert.notEqual(stand.bundleFor(stand.nodes[0]).hash, a.hash);
+    await stand.shutdown();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a refusal with diagnostics: sync differs with the reason, ONE log line, no resend, diagnostics kept for the Scripts tab', async () => {
+  const diagnostics = [
+    { file: 'a.py', line: 3, col: 5, message: 'unknown name X', severity: 'error' },
+    { file: 'a.py', line: 4, col: 1, message: 'unknown name Y', severity: 'error' },
+  ];
+  const { stand, link } = await makeSeq({}, (op) => (op === 'bundle.activate'
+    ? { re: 1, ok: false, error: 'scripts did not check: 2 error(s)', diagnostics } : { re: 1, ok: true }));
+  for (let i = 2; i < 8; i++) link.emit('telemetry', frame({ seq: i, bundleHash: null }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(link.requests.filter((r) => r.op === 'bundle.activate').length, 1);
+  assert.equal(stand.events.filter((e) => /refused the configuration/.test(e.message)).length, 1, 'one line, not one per diagnostic');
+  const d = stand.syncDetail(stand.nodes[0]);
+  assert.equal(d.state, 'differs');
+  assert.equal(d.refused, true);
+  assert.equal(d.diagnostics, 2);
+  assert.deepEqual(stand.scriptsStatus().sync[0].refusal.diagnostics, diagnostics);
+  assert.equal(stand.snapshot().driver.devices[0].sync, 'differs', 'the CONFIG DIFFERS chip stays');
+  assert.match(stand.snapshot().driver.devices[0].syncReason, /did not check/);
+  assert.equal(stand.snapshot().program.sync[0].refused, true);
+});
+
+test('a config reload re-offers a refused bundle once; a save is not reported as applied while the controller differs', async () => {
+  let refuse = true;
+  const { stand, link, config } = await makeSeq({}, (op) => (op === 'bundle.activate'
+    ? (refuse ? { re: 1, ok: false, error: 'bad regulator' } : { re: 1, ok: true }) : { re: 1, ok: true }));
+  assert.equal(stand.syncDetail(stand.nodes[0]).refused, true);
+  config.autosequences = [{ id: 'new', name: 'New', steps: [] }];
+  const settled = stand.settleSync(500);
+  stand.configStore.emit('reload', config, ['autosequences']);
+  const out = await settled;
+  assert.equal(out[0].state, 'differs');
+  assert.equal(out[0].refused, true);
+  assert.equal(link.requests.filter((r) => r.op === 'bundle.activate').length, 2);
+  refuse = false;
+  stand.configStore.emit('reload', config, ['autosequences']);
+  const ok = await stand.settleSync(500);
+  assert.equal(ok[0].state, 'in-sync');
+});
+
+test('the COPV press tool is an adapter over the copv_press script sequence', async () => {
+  const config = makeConfig({
+    valves: [
+      { id: 'V1', name: 'Valve One', channel: 1, safeState: 'closed', requiresArm: true },
+      { id: 'GN2-VENT', name: 'Vent', channel: 3, safeState: 'open', requiresArm: false },
+      { id: 'ISO', name: 'Iso', channel: 4, safeState: 'closed', requiresArm: true },
+    ],
+    gn2Press: { id: 'gn2Press', name: 'GN2', sensor: 'P1', valve: 'V1', isolationValve: 'ISO', setpoint: 100, deadband: 10, overpressure: 900 },
+  });
+  const link = new FakeLink('gse', SEQ);
+  link.handler = (op) => (op === 'seq.list'
+    ? { re: 1, ok: true, sequences: [{ id: 'copv_press', label: 'COPV press', source: 'script', confirm: true }] } : { re: 1, ok: true });
+  const stand = new RemoteStandController(fakeStore(config), [{ id: 'gse', host: 'h', port: 1, link }], os.tmpdir(), { station: 'lap' });
+  await stand.start();
+  stand.clock?.stop();
+  await new Promise((r) => setImmediate(r));
+  const gn2Block = { enabled: true, active: false, setpoint: 100, deadband: 10, phase: 'holding', value: 90, sensor: 'P1', enabledAt: 499, openedAt: null, cycles: 0 };
+  link.emit('telemetry', frame({
+    seq: 2, blocks: { gn2Press: gn2Block }, vars: { copv_target: 500, copv_step: 1, copv_steps: 3 },
+    valves: { V1: { state: 'closed', at: 490, src: 'init' }, 'GN2-VENT': { state: 'closed', at: 490, src: 'init' }, ISO: { state: 'open', at: 490, src: 'init' } },
+    sequence: seqFrame({ id: 'copv_press', name: 'COPV press', source: 'script', hold: { label: 'Proceed to 500 psi?', waited: 2, timeout: 0, kind: 'point', token: 'h1' } }),
+  }));
+  const ps = stand.snapshot().pressStep;
+  assert.equal(ps.available, true);
+  assert.equal(ps.script, true);
+  assert.equal(ps.running, true);
+  assert.equal(ps.hold.token, 'h1');
+  assert.equal(ps.target, 500);
+  assert.equal(ps.steps, 3);
+  // start() at a hold point answers it
+  assert.equal((await stand.pressStep.start({}, 'operator')).ok, true);
+  assert.deepEqual(link.requests.filter((r) => r.op === 'seq.proceed').at(-1).args, { token: 'h1' });
+  // stop(): sequence halted, loop off, isolation valve shut: all the safe direction
+  await stand.pressStep.stop('stop', 'operator');
+  const ops = link.requests.map((r) => r.op);
+  assert.ok(ops.includes('seq.stop'));
+  assert.deepEqual(link.requests.filter((r) => r.op === 'block.set').at(-1).args, { id: 'gn2Press', enabled: false });
+  assert.deepEqual(link.requests.filter((r) => r.op === 'valve.set').at(-1).args, { valve: 'ISO', state: 'closed' });
+  // vent opens GN2-VENT after stopping
+  await stand.pressStep.vent('operator');
+  assert.deepEqual(link.requests.filter((r) => r.op === 'valve.set').at(-1).args, { valve: 'GN2-VENT', state: 'open' });
+  await stand.shutdown();
 });

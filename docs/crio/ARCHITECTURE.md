@@ -124,7 +124,10 @@ valves) and it becomes load-bearing: removing valve bus power is then always the
 same as SAFE ALL, and it is the only safing action that works with the cRIO
 dead. The controller refuses to load a config where a valve's `safeState`
 disagrees with its `normallyOpen` wiring, unless that valve is explicitly marked
-as an accepted exception.
+as an accepted exception. (Not built yet; what is built is that the gate treats
+a command as energizing by `Valve.energized(state)`, which honours
+`normallyOpen`, so a safe-open vent that is not marked `normallyOpen` could not
+be safed while disarmed.)
 
 ## 4. The cRIO controller
 
@@ -205,8 +208,17 @@ rather than pretending otherwise:
 Every valve command, from any source, goes through one function. This is a port
 of `StandController.commandValve` and keeps its rules:
 
-- A command toward a valve's `safeState` is always accepted.
-- A `requiresArm` valve cannot leave its safe state while disarmed.
+- A command toward a valve's `safeState` is always accepted (provided it needs
+  no valve power: see the next point).
+- ARM is a physical relay that powers every output channel. While disarmed no
+  command that would energize a coil is accepted, for any valve, whatever its
+  `requiresArm` says (`requiresArm` and `requireArmToActuate` are read so old
+  configs load, with one warning at activation; they cannot change the
+  hardware). Commands that de-energize are always accepted. Disarming itself
+  drops power, so every valve falls to its de-energized position and the
+  controller says so. The controller drives the relay as an output of its own
+  (`IOBackend.write_arm`), and the ABORT path can bypass ABORT and ownership but
+  never this.
 - During ABORT only safe-direction commands are accepted.
 - A valve owned by a running regulator cannot be commanded by anyone else.
 - New: script `permit` rules (see SCRIPTING.md) can refuse a command with a
@@ -374,7 +386,8 @@ What the cRIO does on silence is a stand policy in the config, not a constant:
 }
 ```
 
-The proposed default: a running sequence is allowed to finish (a hot fire's
+The proposed default (built as `finish`; see PROTOCOL 6.3 for what it does
+with regulators, hold points and a sequence that never ends): a running sequence is allowed to finish (a hot fire's
 shutdown and purge are part of the sequence, and stopping halfway is worse than
 completing it), regulators not owned by that sequence are stopped, and after
 `disarmAfterMs` the stand is driven safe and disarmed. The alternatives are

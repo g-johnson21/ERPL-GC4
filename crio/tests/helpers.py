@@ -40,7 +40,7 @@ class RecordingIO(IOBackend):
 
 def make_valves():
     return [
-        Valve("SV-VENT", "open", requires_arm=False),
+        Valve("SV-VENT", "open", requires_arm=False, normally_open=True),
         Valve("SV-PRESS", "closed", requires_arm=True),
         Valve("SV-IGN", "closed", requires_arm=True, momentary=True, momentary_ms=100),
     ]

@@ -24,10 +24,15 @@
  *         plant is the one that knows them, because it was built from the same
  *         stand config GC loaded.
  *
- *     {"op":"valves","args":{"valves":{"SV-LOXBB":"open", ...}}}
+ *     {"op":"valves","args":{"valves":{"SV-LOXBB":"open", ...},"arm":true}}
  *         the complete output image, with no reply. Sent when it changes and
  *         every 250 ms regardless, so a lost frame heals itself. Only valves
  *         whose state differs from what the plant last applied are touched.
+ *         `arm` is the controller's ARM relay output. The relay powers every
+ *         valve coil: with `arm` false the plant applies every valve's
+ *         DE-ENERGIZED state (open if normallyOpen, else closed) whatever the
+ *         image says, and takes the image up again when `arm` is true. A
+ *         message without `arm` leaves the relay as it was (initially closed).
  *
  *     {"op":"sim.set","id":7,"args":{"id":"B2","state":"open"}}
  *     {"op":"sim.set","id":8,"args":{"id":"R1","psi":180}}
@@ -77,6 +82,8 @@ export class PlantServer {
     this.startedAt = 0;
     this.valves = new Map(config.valves.map((v) => [v.id, v]));
     this.applied = new Map();   // valve id -> last state applied to the driver
+    this.image = new Map();     // valve id -> the state the controller last asked for
+    this.arm = true;            // the controller's ARM relay output
   }
 
   async start() {
@@ -175,7 +182,7 @@ export class PlantServer {
         return;
 
       case 'valves':
-        return this.applyValves(msg.args?.valves);
+        return this.applyValves(msg.args?.valves, msg.args?.arm);
 
       case 'sim.set': {
         const a = msg.args || {};
@@ -191,11 +198,17 @@ export class PlantServer {
     }
   }
 
-  applyValves(image) {
-    if (!image || typeof image !== 'object') return;
-    for (const [id, state] of Object.entries(image)) {
+  applyValves(image, arm) {
+    if (typeof arm === 'boolean') this.arm = arm;
+    if (image && typeof image === 'object') {
+      for (const [id, state] of Object.entries(image)) {
+        if (this.valves.has(id) && (state === 'open' || state === 'closed')) this.image.set(id, state);
+      }
+    }
+    for (const [id, asked] of this.image) {
       const valve = this.valves.get(id);
-      if (!valve || (state !== 'open' && state !== 'closed')) continue;
+      // No ARM relay, no power: the coil drops to its de-energized position.
+      const state = this.arm ? asked : (valve.normallyOpen ? 'open' : 'closed');
       if (this.applied.get(id) === state) continue;
       this.driver.setValve(valve, state);
       this.applied.set(id, state);

@@ -18,6 +18,7 @@ class FakePlant(object):
         self.srv.listen(1)
         self.port = self.srv.getsockname()[1]
         self.images = []
+        self.args = []
         self.conn = None
         self.f = None
         threading.Thread(target=self.serve, daemon=True).start()
@@ -35,6 +36,8 @@ class FakePlant(object):
                     "valves": [{"id": "V1", "safeState": "closed"}]}})
             elif msg["op"] == "valves":
                 self.images.append(msg["args"]["valves"])
+                self.args.append(msg["args"])
+                self.args.append(msg["args"])
             elif msg["op"] == "sim.set":
                 self.send({"re": msg["id"], "ok": True, "name": "Hand valve", "state": msg["args"]["state"]})
 
@@ -118,6 +121,56 @@ class PlantIOTests(unittest.TestCase):
         self.io.write_outputs({"V1": "open"})
         self.assertLess(time.monotonic() - t0, 0.05)
         self.assertTrue(self.wait(lambda: {"V1": "open"} in self.plant.images))
+
+    def test_the_arm_relay_is_written_with_the_image_and_defaults_to_open(self):
+        self.io.write_arm(False)
+        self.io.write_outputs({"V1": "open"})
+        self.assertTrue(self.wait(lambda: {"valves": {"V1": "open"}, "arm": False} in self.plant.args))
+        self.io.write_arm(True)
+        self.io.write_outputs({"V1": "open"})
+        self.assertTrue(self.wait(lambda: {"valves": {"V1": "open"}, "arm": True} in self.plant.args))
+
+    def test_with_the_relay_open_the_coil_current_is_zero_whatever_the_image_says(self):
+        old = plant_mod.COIL_RISE_S
+        plant_mod.COIL_RISE_S = 0.0
+        try:
+            self.io.write_arm(True)
+            self.io.write_outputs({"V1": "open"})
+            self.assertEqual(self.io.read_inputs().feedback, {"V1": plant_mod.COIL_A})
+            self.io.write_arm(False)
+            self.io.write_outputs({"V1": "open"})            # the image still says energized
+            self.assertEqual(self.io.read_inputs().feedback, {"V1": 0.0})
+            self.io.sim_feedback({"valve": "V1", "amps": 0.4})
+            self.assertEqual(self.io.read_inputs().feedback, {"V1": 0.0}, "no power, no current, even a forced one")
+        finally:
+            plant_mod.COIL_RISE_S = old
+
+    def test_disarming_a_stand_on_the_plant_backend_raises_no_feedback_fault(self):
+        from controller.stand import Stand, Valve
+        from tests.helpers import FakeClock
+        clock = FakeClock()
+        io = self.io
+        io.clock = clock
+        stand = Stand([Valve("V1", "closed")], clock, lambda: 0, io=io)
+        stand.set_armed(True, "op", clock())
+        self.assertTrue(stand.gate("V1", "open", "op", clock())[0])
+
+        def scans(seconds):
+            for _ in range(int(seconds / 0.01)):
+                clock.t += 0.01
+                stand.safety(clock(), {}, 0.0, io.read_inputs().feedback)
+                io.write_arm(stand.armed)
+                io.write_outputs(stand.outputs)
+        scans(1.0)
+        self.assertTrue(stand.fb["V1"]["energized"])
+        stand.set_armed(False, "op", clock())
+        self.assertEqual(stand.outputs["V1"], "closed")
+        stand.drain_events()
+        scans(2.0)
+        self.assertIsNone(stand.fb["V1"]["fault"])
+        self.assertFalse(stand.fb["V1"]["energized"])
+        self.assertEqual(stand.fb["V1"]["amps"], 0.0)
+        self.assertFalse([e for e in stand.drain_events() if "FEEDBACK FAULT" in e.get("message", "")])
 
     def test_sim_set_round_trips(self):
         ok, err, extra = self.io.sim_set({"id": "B2", "state": "open"})

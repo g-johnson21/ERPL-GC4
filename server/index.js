@@ -433,6 +433,16 @@ async function handleApi(req, res, pathname, url) {
     });
   }
   if (route === 'GET /api/state') return sendJson(res, 200, stand.snapshot());
+
+  // The StandScript files, the newest check of them and the sync state. cRIO
+  // drivers only; elsewhere it says so, and the Config page hides the tab.
+  // Control port only, like everything that reads or writes the program: the
+  // spectator listener has no route to it.
+  if (route === 'GET /api/scripts') {
+    if (!stand.scriptsStatus) return sendJson(res, 200, { available: false, capable: false, files: [], check: null, sync: [] });
+    if (!stand.lastCheck && stand.program) await stand.recheck();
+    return sendJson(res, 200, stand.scriptsStatus());
+  }
   if (route === 'GET /api/history') return sendJson(res, 200, stand.historySnapshot());
   if (route === 'GET /api/events') {
     const since = Number(url.searchParams.get('since') || 0);
@@ -492,6 +502,15 @@ async function handleApi(req, res, pathname, url) {
 
   const body = await readJsonBody(req);
   const who = body.operator || 'operator';
+
+  // One script file: PUT /api/scripts/<name>.py  { source }. The same save
+  // rules as a config save (refused while a sequence runs; the old text is
+  // backed up), and the answer carries the check and what became of the sync.
+  if (method === 'PUT' && pathname.startsWith('/api/scripts/')) {
+    if (!stand.saveScript) return sendJson(res, 409, { ok: false, error: 'Scripts run on the cRIO drivers only' });
+    const result = await stand.saveScript(pathname.slice('/api/scripts/'.length), body.source, who);
+    return sendJson(res, result.ok ? 200 : 409, result);
+  }
 
   switch (route) {
     case 'POST /api/login': {
@@ -584,6 +603,37 @@ async function handleApi(req, res, pathname, url) {
     }
     case 'POST /api/sequence/start': {
       const result = await stand.sequencer.start(body.id, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+
+    // Answer a hold point: SHIFT-gated in the browser like starting a sequence.
+    //   { token }  the token the telemetry showed for THIS hold; a stale one is refused
+    case 'POST /api/sequence/proceed': {
+      if (!stand.sequencer.proceed) return sendJson(res, 409, withState({ ok: false, error: 'Hold points run on the cRIO drivers only' }));
+      const result = await stand.sequencer.proceed({ token: body.token }, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+
+    // Check the scripts (the controller's checker; the local copy when no controller is up).
+    //   {} the files on disk | { files: { 'a.py': text } } unsaved text from the editor
+    case 'POST /api/scripts/check': {
+      if (!stand.checkScripts) return sendJson(res, 409, { ok: false, error: 'Scripts run on the cRIO drivers only' });
+      const files = body.files && typeof body.files === 'object' ? body.files : undefined;
+      const result = await stand.checkScripts({ files });
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+
+    // A script parameter, within its declared limits, at any time: { name, value }
+    case 'POST /api/params': {
+      if (!stand.setParam) return sendJson(res, 409, withState({ ok: false, error: 'Parameters belong to scripts, which run on the cRIO drivers only' }));
+      const result = await stand.setParam(body.name, body.value, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+
+    // A script rule on or off (disarmed only, the controller decides): { name, enabled }
+    case 'POST /api/rules/enable': {
+      if (!stand.ruleEnable) return sendJson(res, 409, withState({ ok: false, error: 'Rules belong to scripts, which run on the cRIO drivers only' }));
+      const result = await stand.ruleEnable(body.name, body.enabled, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -751,6 +801,10 @@ async function handleApi(req, res, pathname, url) {
             who);
         }
       }
+      // On a cRIO driver the save also goes to the controller, which may take
+      // it, refuse it, or hold it until the stand is disarmed or idle. Say which:
+      // "saved" is not "applied", and the Config page must not claim the second.
+      if (result.ok && stand.settleSync) result.controller = await stand.settleSync();
       return sendJson(res, result.ok ? 200 : 400, result);
     }
 

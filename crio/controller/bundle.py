@@ -21,6 +21,7 @@ import os
 
 ACTIVE = "bundle.active.json"
 PREVIOUS = "bundle.previous.json"
+PARAMS = "params.json"
 
 
 class BundleStore(object):
@@ -50,6 +51,29 @@ class BundleStore(object):
             if got is not None:
                 out.append((label, got[0], got[1]))
         return out
+
+    def load_params(self):
+        """Script parameter values kept across a restart: {name: number}."""
+        try:
+            with open(self._path(PARAMS), "r", encoding="utf-8") as f:
+                doc = json.load(f)
+            return doc if isinstance(doc, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save_params(self, params):
+        """Returns None, or what went wrong."""
+        try:
+            os.makedirs(self.directory, exist_ok=True)
+            tmp = self._path(PARAMS + ".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(params, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self._path(PARAMS))
+            return None
+        except OSError as exc:
+            return str(exc)
 
     def save(self, text, digest):
         """Make this the active bundle. Returns None, or what went wrong."""

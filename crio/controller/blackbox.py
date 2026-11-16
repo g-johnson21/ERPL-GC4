@@ -89,7 +89,7 @@ class BlackBox(object):
             return
         readings = inputs.readings if inputs is not None else {}
         self._put(("row", t, wall, stand.armed, stand.aborted, dict(readings), dict(stand.outputs),
-                   [e["message"] for e in events] if events else None))
+                   [e["message"] for e in events if "message" in e] if events else None))
 
     def _put(self, item):
         with self._cond:

@@ -356,7 +356,7 @@ class Link(object):
                 "bundleSource": st.get("bundleSource"),
                 "armed": bool(st.get("armed", False)),
                 "aborted": bool(st.get("aborted", False)),
-                "sequence": None,
+                "sequence": st.get("sequence"),
                 "uptimeS": round(self.clock() - self.started, 1),
                 "time": self.wall(),
                 "role": role,

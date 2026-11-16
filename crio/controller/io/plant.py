@@ -54,6 +54,7 @@ class PlantIO(IOBackend):
         self._connected = False
         self._detail = "not started"
 
+        self._arm = False                   # the ARM relay output, as last written
         self._out = None                    # newest output image, until sent
         self._last_image = None             # newest image actually sent
         self._out_event = threading.Event()
@@ -201,7 +202,7 @@ class PlantIO(IOBackend):
                     continue
             self._last_image = image
             try:
-                self._sock.sendall(self._enc({"op": "valves", "args": {"valves": image}}))
+                self._sock.sendall(self._enc({"op": "valves", "args": {"valves": image[0], "arm": image[1]}}))
                 last_sent = now
             except OSError:
                 return
@@ -233,7 +234,7 @@ class PlantIO(IOBackend):
         now = self.clock()
         out = {}
         for vid, (on, since) in self._coil.items():
-            if vid in self._stuck:
+            if vid in self._stuck and self._arm:
                 out[vid] = self._stuck[vid]
                 continue
             frac = min(1.0, (now - since) / COIL_RISE_S) if COIL_RISE_S > 0 else 1.0
@@ -264,10 +265,17 @@ class PlantIO(IOBackend):
             return False, "amps must be a number, or null to release", {}
         return True, None, {"valve": vid, "amps": amps}
 
+    def write_arm(self, armed):
+        self._arm = bool(armed)
+        self.arm_output = self._arm
+
     def write_outputs(self, outputs):
         now = self.clock()
         for vid, state in outputs.items():
-            on = state == ("closed" if self._normally_open.get(vid) else "open")
+            # Without the ARM relay there is no power: no coil is energized
+            # (zero current), whatever the image says, and the plant is told
+            # the same through `arm`.
+            on = self._arm and state == ("closed" if self._normally_open.get(vid) else "open")
             cur = self._coil.get(vid)
             if cur is None:
                 # First sight of this valve: already settled, not mid-rise.
@@ -276,8 +284,8 @@ class PlantIO(IOBackend):
                 self._coil[vid] = [on, now]
         for vid in [v for v in self._coil if v not in outputs]:
             del self._coil[vid]
-        # A copy: the scan keeps mutating its own image.
-        image = dict(outputs)
+        # A copy: the scan keeps mutating its own image. Sent with the relay state.
+        image = (dict(outputs), self._arm)
         with self._lock:
             if image != self._last_image or self._out is not None:
                 self._out = image

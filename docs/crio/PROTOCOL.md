@@ -72,7 +72,9 @@ cRIO -> {"re":1,"ok":true,"result":{
   | `sim` | `--io plant` |
   | `blackbox` | the controller was given `--log-dir` |
 
-  `sequences` and `scripts` are Phase 3 and are not listed yet.
+  `sequences` and `scripts` (Phase 3) are listed always: the engine is part of
+  the controller. They are not optional, so GC can rely on them wherever it
+  sees a controller of this version.
 - `bundleSource` says where the configuration the controller is running came
   from: `"active"` or `"previous"` when it booted into one it had kept on disk
   (`--state-dir`; see 6.1), and `null` when it has only what GC has sent since.
@@ -108,20 +110,21 @@ reports that as such and takes the next telemetry frame as the truth.
 |---|---|---|
 | `hello` | `proto`, `role`, `client`, `token` | First message on a connection |
 | `hb` | none | Heartbeat. No reply. See §5 |
-| `arm` | `armed` | Changes permission only: arming lets `requiresArm` valves leave their safe state, disarming takes that away. Neither moves a valve |
+| `arm` | `armed` | Closes or opens the ARM relay, which powers every valve and igniter channel. Arming allows energizing commands; disarming drops power, so every valve falls to its de-energized position (each valve's `at` changes and its `src` is `disarm`), and one log line says so. While disarmed the gate refuses every command that would energize a coil, for every valve, with `stand is DISARMED - valve power is off` |
 | `abort` | `reason` | Always accepted |
 | `abort.clear` | none | Leaves the stand disarmed |
 | `valve.set` | `valve`, `state` | Through the command gate |
 | `safe_all` | none | Always accepted |
 | `block.set` | `id`, plus any of `enabled`, `setpoint`, `deadband`, `maxOpenMs`, `minIntervalMs`, `maxOpenSeconds`, `ventTrigger`, `ventAuto`, `sensor` | Regulator settings. Limits are enforced on the cRIO. Not `abortAbove` |
 | `block.vent`, `block.abort` | `id` | The manual overrides on the bang-bang card |
-| `seq.start` | `id` | A timeline sequence or a script sequence |
-| `seq.stop` | `reason` | |
-| `seq.proceed` | `token` | Answers a `hold_point`. The token names the specific hold, so a stale click cannot release a later one |
-| `param.set` | `name`, `value` | A script parameter, within its declared limits |
-| `rule.enable` | `name`, `enabled` | Disarmed only |
-| `tare` | `sensors` (a list of ids), `clear` | As built: zeroes each sensor against its current reading, or restores it with `clear`. Refused for a sensor a live regulator is steering on, for an unknown sensor, and by a backend that cannot zero. The reply carries `tared` and `skipped` (channels with no reading to zero against). `kind` is resolved to ids by GC, which reads the sensor table; the "not during a sequence" refusal waits for Phase 3 |
-| `bundle.check` | `bundle` | Validate only. Returns diagnostics with file and line |
+| `seq.start` | `id` | A timeline sequence (its autosequence id) or a script sequence (its function name). Refused: unknown id, another sequence running, `requiresArm` while disarmed, any sequence but the abort sequence during ABORT, or a GOX purge valve that cannot be closed |
+| `seq.stop` | `reason` | Halts without safing |
+| `seq.proceed` | `token` | Answers a `hold_point`. The token names the specific hold, so a stale click cannot release a later one: a token that is not the current hold's is refused with `stale token` |
+| `seq.list` | none | `{sequences: [{id, name, label, style, requiresArm, confirm, keybind, hidden, abbrev, description, source: "timeline"\|"script", ...}]}`: every sequence the active bundle defines, hidden ones included |
+| `param.set` | `name`, `value` | A script parameter, within its declared limits, at any time. Logged, and kept across a restart (`params.json` in the state directory) |
+| `rule.enable` | `name`, `enabled` | A `@rule` or `@when`. Disarmed only. Enabling clears a fault |
+| `tare` | `sensors` (a list of ids), `clear` | As built: zeroes each sensor against its current reading, or restores it with `clear`. Refused for a sensor a live regulator is steering on, for an unknown sensor, by a backend that cannot zero, and while a sequence is running. The reply carries `tared` and `skipped` (channels with no reading to zero against). `kind` is resolved to ids by GC, which reads the sensor table |
+| `bundle.check` | `text` (the bundle as JSON text, as `bundle.activate`) | As built. Validate only, changes nothing. The reply is `ok: true` whenever the request could be read, with `valid`, `diagnostics`, `error` and, for a valid bundle, `summary` (`sequences`, `rules`, `trips`, `permits`, `params`, `vars`, `consts`, `names`, `timeline`). It runs the whole activation on a scratch stand, so it also reports what activation would refuse for reasons that are not about scripts |
 | `bundle.upload` | `bundle`, `hash` | Validate and store as staged |
 | `bundle.activate` | `hash` | See §6 |
 | `bundle.get` | none | The active bundle, so GC can recover what a cRIO is running |
@@ -151,8 +154,8 @@ At `telemetry.streamRateHz`. The scan runs faster; this is a sample of it.
                        "amps":0.02,"energized":false,"fault":null}},
  "blocks":{"bb-ox":{"enabled":true,"active":true,"setpoint":470,"deadband":15,"phase":"holding"}},
  "sequence":{"id":"hot_fire","t":3.42,"line":18,"waiting":"wait_until PT5 > 250","hold":null},
- "rules":{"lox_tank_relief":{"enabled":true,"true":false}},
- "vars":{"count":0},"params":{"burn_time":8.0},
+ "rules":{"lox_tank_relief":{"kind":"rule","enabled":true,"true":false}},
+ "vars":{"count":0},"params":{"burn_time":8.0},"faults":[],
  "link":{"hbAgeMs":140,"droppedFrames":0},
  "modules":{"Mod2":{"ok":true,"rateHz":100}}}
 ```
@@ -201,6 +204,39 @@ expected to be energized takes the valve's `normallyOpen` into account. GC turns
 this into `valves[id].dc = {id: "DC<channel>", amps, energized, fault?}`, the
 shape the pages already read for a PANDA channel.
 
+The script blocks, as built (always present; empty when there is no program):
+
+- `sequence`: `null` when nothing runs (the legacy `snapshot()` said `running:
+  false`; GC reads `null` as that). Otherwise `{running: true, id, name, style,
+  source ("script"\|"timeline"), t, startedAt, file, line, stack, waiting, hold,
+  gates, guards, duration, step, steps, nextAt}`. `t` is sequence time: wall
+  time since the start, less time the clock was held. `line` and `file` are the
+  script statement it is on (`stand.json` and 0 for a timeline). `stack` is the
+  `run()` nesting. `waiting` is what it is waiting for, as text (`wait 2 s`,
+  `at T+3.50`, `wait_until PT5 > 250`, `hold_point: Proceed?`) or `null`. `hold`
+  is `null`, or `{label, waited, timeout, kind: "gate"\|"point", token}` while the
+  sequence clock is held by a blocking `wait_until` or timeline gate (`gate`) or
+  by a `hold_point` (`point`, with the `token` for `seq.proceed`). `gates` is
+  the number of non-blocking timeline gates still open. `guards` is
+  `[{message, line, ok}]`. `duration`, `step`, `steps`, `nextAt` are for a
+  timeline sequence only (`null` for a script): they are what the legacy
+  sidebar showed. Everything `Sequencer.snapshot()` returned is here, under the
+  same names where it had one.
+- `rules`: one entry per `@rule`, `@when` and `trip`, keyed by the unit's name
+  (a trip as `trip:<name>`, its name being `name=` or `<file>:<line>`):
+  `{kind, enabled, true, lastAt, fault, file, line}`, plus `fired` for a `@when`
+  or a trip. For a rule `true` means it acted (commanded, logged or started
+  something) in its last scan; for a `@when` that its condition has held; for a
+  trip that its condition is true.
+- `vars` and `params`: current values of the top-level variables and
+  parameters. Limits and units of a parameter are in `bundle.check`'s summary.
+- `faults`: the last 50 faults `{unit, file, line, message, action, t}`; cleared
+  by an activation.
+
+A valve's `owner` is `block:<id>` while a regulator drives it, and `rule:<name>`
+for a valve a rule commanded in this scan; a rule that commands a valve every
+scan holds it.
+
 A reading that is missing from `readings` has no valid value; `invalid` says
 why where the module can tell. GC renders that as `––––`, as it does now for a
 stale channel.
@@ -211,8 +247,9 @@ stale channel.
 |---|---|---|
 | `log` | `t`, `level`, `message`, `src` | Every event-log line. GC writes these into the CSV `event` column |
 | `state` | a full snapshot | On any change of arm, abort or sequence state, without waiting for the next telemetry frame. Also once, to that connection only, right after a successful `hello`, so GC adopts the stand's state at once |
-| `hold` | `token`, `message`, `sequence` | A sequence reached a `hold_point` |
-| `fault` | `unit`, `file`, `line`, `message`, `action` | A script or the controller faulted |
+| `sequence` | `status` (`start`, `complete`, `halted`, `fault`), `id`, `name`, `reason`, `source` | A sequence started or ended: the legacy `sequence-start` / `sequence-end`. A `state` event follows each change |
+| `hold` | `token`, `message`, `sequence` | A sequence reached a `hold_point`. Not repeated: a client that connects later reads the token from `sequence.hold` in telemetry |
+| `fault` | `unit`, `file`, `line`, `message`, `action` | A script faulted (a rule, a trip, a sequence or a permit). Also an `error` log line, so it is in the CSV and the black box |
 | `bundle` | `hash`, `status` | Staged, activated or refused |
 
 ## 5. Heartbeat and link loss
@@ -260,18 +297,36 @@ at boot it falls back to the previous one and says so in `hello`.
 
 The table above is the target. As built in Phase 2:
 
-- **One operation, `bundle.activate`, with arguments `{text, hash}`.** `text` is
-  the bundle as JSON text and `hash` is the SHA-256 of exactly that text. The
-  controller hashes the text it received and refuses a mismatch. Hashing the
-  text avoids two languages having to agree on a canonical number format.
-  `bundle.check`, `bundle.upload` and `bundle.get` do not exist yet.
-- **The bundle holds only `stand`**, and only what the controller acts on: its
-  valves (with `normallyOpen`) and sensors, `safety`, `bangbang`, `gn2Press`,
-  `goxPurge` (`{valve, sensor}`, when the node owns both) and `feedback` (when the
-  stand config has one). Sequences, alerts, the P&ID and the UI are not in it, so
-  editing them does not change the hash.
-- **Activation is refused while ARMED or in ABORT**, whatever changed. GC then
-  shows the node as `differs` and pushes when it is disarmed.
+- **`bundle.activate` and `bundle.check`, both with `{text}` (and, for activate,
+  `hash`).** `text` is the bundle as JSON text and `hash` is the SHA-256 of
+  exactly that text. The controller hashes the text it received and refuses a
+  mismatch. Hashing the text avoids two languages having to agree on a canonical
+  number format (so, as built, `hash` is not over a canonical encoding of the
+  parts as the table above says). `bundle.upload` and `bundle.get` do not exist
+  yet; there is no staged bundle.
+- **The bundle holds `stand`, `scripts` and (later) `wiring`.** `stand` is what the
+  controller acts on: its valves (with `normallyOpen`) and sensors, `safety`,
+  `bangbang`, `gn2Press`, `goxPurge` (`{valve, sensor}`, when the node owns
+  both), `feedback` (when the stand config has one), `scripts` (`{stepBudget, totalStepBudget}`,
+  optional) and, from Phase 3, `autosequences`: the JSON timeline sequences run
+  on the controller, so they are in the bundle and editing one changes the hash.
+  Alerts, the P&ID and the UI are not in it. `scripts` is `{"name.py": "source"}`.
+  Keep `stand` free of anything volatile (timestamps): the "may this be
+  activated while armed" test compares it.
+- **Scripts are checked on activation and the whole bundle is refused on any
+  error.** The reply is `{ok: false, error, diagnostics: [{file, line, col,
+  message, severity}]}`; warnings are in `diagnostics` too and do not refuse. The
+  running program is untouched.
+- **When a bundle may be activated.** Never while a sequence is running or the
+  stand is in ABORT. While ARMED only if nothing but sequences changed: the
+  autosequences, and the `@sequence` functions of the scripts (comments,
+  formatting and sequence bodies; but not a constant, a variable, a parameter,
+  a rule, a `@when`, a trip or a permit), and nothing in `stand` outside
+  `autosequences`, and the wiring. Anything else needs a disarm. The test is a
+  hash of exactly those non-sequence parts (the script's syntax tree, so
+  reformatting does not count). An armed sequences-only activation touches no
+  valve, regulator or ARM state, and logs `configuration ... activated WHILE
+  ARMED`. GC shows `differs` for what it may not push, as before.
 - **A controller started with `--state-dir DIR` keeps what it is given.** An
   activated bundle is written to `bundle.active.json` (the one before it is moved
   to `bundle.previous.json`), through a temporary file and a rename, with its
@@ -306,12 +361,36 @@ the sensor has no reading. Its frame in `blocks.goxPurge` has `enabled`,
 started), `dwellLeftMs`, `settings` (`null` until set), `lastOff`
 (`{reason, at, src}`) and `fault`. It goes off on DISARM, on ABORT, when the
 sensor loses its reading and when its valve is commanded closed by anyone else.
-Turning it off for the start of a sequence is Phase 3. GC maps the legacy
+Starting a sequence turns it off first (and refuses the start if its valve
+cannot be closed; the abort sequence is never refused), and it cannot be turned on
+while a sequence runs (Phase 3). GC maps the legacy
 `POST /api/gox-purge` body and snapshot onto it, so the GOX card is unchanged.
 
 A valve's `owner` in telemetry is `block:<id>` while a regulator is driving it.
 Any command that takes such a valve toward its safe state is accepted and turns
 the regulator off; a command away from safe is refused.
+
+### 6.3 Sequences and link loss
+
+`seq.start` takes a timeline sequence or a script sequence by id. Both run on one
+engine; see SCRIPTING.md section 11 for what a step means. When the GC link is
+lost while a sequence runs, `safety.linkLoss.ifSequenceRunning` says what
+happens: `finish` (default), `abort` or `stop`.
+
+- `finish`: the sequence runs to its end. Regulators it started (through
+  `enable()` or a `bangbang` step) keep regulating; every other regulator stops
+  at `afterMs` as usual. When it ends, the rest of the policy applies: the
+  remaining regulators stop, and the stand is driven safe and disarmed once
+  `disarmAfterMs` has passed since the loss. A sequence that never ends cannot hold
+  that off forever: `safety.linkLoss.finishMaxMs` (default 60000, measured from
+  the moment the link was declared lost) is the cap; past it the sequence is
+  stopped (`did not finish within N s of losing GC - stopped`) and the policy
+  applies at once. The cap applies when `then` is `safe`. Also an exception is a sequence
+  waiting at a `hold_point`: nobody can answer it with the link down, so it is
+  stopped (not aborted) and the policy proceeds.
+- `abort`: ABORT at `afterMs`.
+- `stop`: the sequence is halted at `afterMs`, with nothing safed by that alone;
+  the policy then applies as if none had been running.
 
 ## 7. Versioning
 
