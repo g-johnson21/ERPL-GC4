@@ -1926,11 +1926,20 @@ correctly months later, after the stand has been rebuilt twice.
 | `+` / `-` | Zoom the P&ID |
 | `L` | Lock / unlock the P&ID view |
 | `Ctrl+S` | Save the configuration (Config page) |
+| `Ctrl+S` | Save the script file (Scripts page) |
+| `Ctrl+Space` | Open completion (Scripts page editor) |
+| `Ctrl+Shift+Enter` | New `# %%` cell (Scripts page editor) |
+| `Tab` / `Shift+Tab` | Indent / dedent the line or every selected line (Scripts page editor) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo (Scripts page editor) |
 | `Shift` + a sequence's key | Run that autosequence (see below) |
 
 **Escape aborts, from any page and from inside any text field.** A panic key that
 only works when focus happens to be in the right place is not a panic key. It
 fires without a confirmation, because that is the point.
+
+The Scripts page editor keeps this rule: it handles Tab, Enter, Backspace, Ctrl+S, Ctrl+Z / Ctrl+Y,
+Ctrl+Space and Ctrl+Shift+Enter, and **nothing else, Escape above all**. Its completion list is
+dismissed by clicking elsewhere or typing on, never by Escape, so Escape aborts with the list open too.
 
 The single exception is an **open dialog**, which keeps Escape as its own cancel.
 Otherwise dismissing the ARM confirmation would trip the stand — the one moment

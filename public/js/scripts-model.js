@@ -9,6 +9,28 @@
 export const validScriptName = (name) =>
   typeof name === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}\.py$/.test(name) && !name.includes('..');
 
+// ------------------------------------------------------------- navigation ----
+
+/** Whether the connected driver runs scripts: some node reports the `scripts` capability (the cRIO drivers). */
+export const scriptsCapable = (state) => Boolean(state?.nodes?.some((n) => Array.isArray(n.caps) && n.caps.includes('scripts')));
+
+/** The Scripts page's nav entry. Added in code when the capability is there, so no stand config has to name it. */
+export const SCRIPTS_NAV = { id: 'scripts', label: 'Scripts', href: '/scripts.html', icon: 'code' };
+
+/**
+ * The header's nav pages: the stand config's, plus Scripts after Data and before
+ * Config when the driver supports scripts. Never on a spectator window (it is
+ * view-only and has no route to the program) and never twice (a config that
+ * already lists it keeps its own entry).
+ */
+export function navPages(pages = [], state, { spectator = false } = {}) {
+  if (spectator || !scriptsCapable(state) || pages.some((p) => p.id === 'scripts')) return pages;
+  const config = pages.findIndex((p) => p.id === 'config');
+  const data = pages.findIndex((p) => p.id === 'data');
+  const at = config >= 0 ? config : data >= 0 ? data + 1 : pages.length;
+  return [...pages.slice(0, at), SCRIPTS_NAV, ...pages.slice(at)];
+}
+
 // ------------------------------------------------------------ sequences ----
 
 /**
@@ -207,12 +229,64 @@ export function indentEdit(text, start, end, shift) {
   return { text: next, start: newStart, end: Math.max(newStart, end + total) };
 }
 
-/** The leading whitespace of the line holding `pos`, plus one level after a line that ends in a colon (Enter keeps the indent). */
+/** A line's code with a trailing comment cut off (a `#` inside a string is not a comment). */
+function stripComment(line) {
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) { if (ch === '\\') i++; else if (ch === quote) quote = ''; }
+    else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '#') return line.slice(0, i);
+  }
+  return line;
+}
+
+/** After one of these a block has ended: the next line belongs to the enclosing one. */
+const BLOCK_END = /^(return|pass|break|continue)\b/;
+
+/**
+ * The indent for the line Enter makes at `pos`: the current line's, plus one
+ * level when the line ends in a colon (a trailing comment does not count), minus
+ * one when the line is a `return`, `pass`, `break` or `continue` (the block is
+ * over, so the next line belongs to the one around it).
+ */
 export function enterIndent(text, pos) {
   const lineBegin = text.lastIndexOf('\n', pos - 1) + 1;
   const before = text.slice(lineBegin, pos);
   const lead = /^[ \t]*/.exec(before)[0];
-  return before.trimEnd().endsWith(':') ? lead + INDENT : lead;
+  const code = stripComment(before).trimEnd();
+  if (code.endsWith(':')) return lead + INDENT;
+  if (BLOCK_END.test(code.trimStart())) return outdent(lead);
+  return lead;
+}
+
+/** One indent level off a run of leading whitespace (a stray partial level goes first). */
+function outdent(lead) {
+  if (lead.endsWith('\t')) return lead.slice(0, -1);
+  const width = lead.length;
+  return ' '.repeat(Math.max(0, width - (width % INDENT.length || INDENT.length)));
+}
+
+/** Enter: replace the selection with a line break and the indent `enterIndent` gives at its start. */
+export function newlineEdit(text, start, end) {
+  const ins = `\n${enterIndent(text, start)}`;
+  const at = start + ins.length;
+  return { text: text.slice(0, start) + ins + text.slice(end), start: at, end: at };
+}
+
+/**
+ * Backspace with the caret in a line's leading spaces deletes back to the
+ * previous indent stop (a multiple of four), not one space. Returns null when
+ * it is an ordinary Backspace (a selection, text before the caret, column 0),
+ * which the editor leaves to the browser.
+ */
+export function backspaceEdit(text, start, end) {
+  if (start !== end || start === 0) return null;
+  const lineBegin = text.lastIndexOf('\n', start - 1) + 1;
+  const col = start - lineBegin;
+  if (col === 0 || !/^ +$/.test(text.slice(lineBegin, start))) return null;
+  const drop = col % INDENT.length || INDENT.length;
+  return { text: text.slice(0, start - drop) + text.slice(end), start: start - drop, end: start - drop };
 }
 
 // ------------------------------------------------------------ highlight ----

@@ -10,15 +10,18 @@ safety review and not a recommendation. The team sets the real thresholds
 """
 from standscript import *
 
+# %% Placeholders
 # --- placeholders ----------------------------------------------------------
 TANK_TRIP_PSI = 905          # PLACEHOLDER: set from the tank review
 COPV_STEPS = 3               # PLACEHOLDER: how many steps the COPV sequence walks (the three targets below)
 
 
+# %% Trips
 # --- trips ------------------------------------------------------------------
 trip(LOX_TANK_PT > TANK_TRIP_PSI, hold=0.05, message=f"LOX tank {LOX_TANK_PT:.0f} psi: above the example trip")
 trip(FUEL_TANK_PT > TANK_TRIP_PSI, hold=0.05, message=f"Fuel tank {FUEL_TANK_PT:.0f} psi: above the example trip")
 
+# %% Permit
 # --- a permit ---------------------------------------------------------------
 # Do not fill the LOX line from the ground while the ground LOX vent is shut.
 # Closing the fill is never blocked.
@@ -26,6 +29,7 @@ permit(GND_LOX_FILL, to="open", when=GND_LOX_VENT.is_open,
        message="Open the ground LOX vent before filling (example permit)")
 
 
+# %% Rule
 # --- a rule -----------------------------------------------------------------
 @rule(armed_only=True)
 def fuel_tank_relief():
@@ -34,6 +38,7 @@ def fuel_tank_relief():
         bb_fuel.disable()
 
 
+# %% COPV Press Tool
 # --- the COPV Press Tool (MIGRATION_PLAN 3.8) ----------------------------------
 # On the cRIO drivers the tool's window drives THIS sequence: its PROCEED is the
 # hold point's Proceed, and it shows the step and target below. The three targets

@@ -151,3 +151,96 @@ test('highlighting is comments, strings, numbers, keywords and decorators, and n
   assert.deepEqual(highlightLine(''), []);
   assert.equal(highlightLine('f"{x:.1f} unterminated').map((s) => s.text).join(''), 'f"{x:.1f} unterminated');
 });
+
+// ------------------------------------------------------------ indentation ----
+
+import { backspaceEdit, newlineEdit } from './scripts-model.js';
+
+test('Backspace in leading spaces goes back to the previous indent stop, not one space', () => {
+  assert.deepEqual(backspaceEdit('        x', 8, 8), { text: '    x', start: 4, end: 4 });
+  assert.deepEqual(backspaceEdit('    x', 4, 4), { text: 'x', start: 0, end: 0 });
+  assert.deepEqual(backspaceEdit('      x', 6, 6), { text: '    x', start: 4, end: 4 }, 'from a stray column it goes to the stop');
+  assert.deepEqual(backspaceEdit('   x', 3, 3), { text: 'x', start: 0, end: 0 });
+  assert.deepEqual(backspaceEdit('a\n        ', 10, 10), { text: 'a\n    ', start: 6, end: 6 }, 'on a whitespace-only line, second line');
+  assert.deepEqual(backspaceEdit('        x', 6, 6), { text: '    x'.padStart(9 - 2, ' ').slice(0, 0) + '    ' + '  x', start: 4, end: 4 }, 'caret mid-indent: back to the stop, the rest stays');
+});
+
+test('Backspace is the browser\'s everywhere else', () => {
+  assert.equal(backspaceEdit('x = 1', 5, 5), null, 'after text');
+  assert.equal(backspaceEdit('    x = 1', 6, 6), null, 'text before the caret');
+  assert.equal(backspaceEdit('    x', 0, 0), null, 'at the start of the file');
+  assert.equal(backspaceEdit('a\n    x', 2, 2), null, 'column 0');
+  assert.equal(backspaceEdit('        x', 2, 6), null, 'a selection');
+  assert.equal(backspaceEdit('\tx', 1, 1), null, 'a tab is one character');
+});
+
+test('Enter after a line ending in a colon indents one level, comments aside', () => {
+  assert.equal(enterIndent('def f():', 8), '    ');
+  assert.equal(enterIndent('    if a:', 9), '        ');
+  assert.equal(enterIndent('    if a:   # then', 18), '        ', 'a trailing comment does not hide the colon');
+  assert.equal(enterIndent('    x = "a:"', 12), '    ', 'a colon inside a string is not a block');
+  assert.equal(enterIndent('    x = 1  # note:', 18), '    ', 'a colon in a comment is not a block');
+  assert.equal(enterIndent('x = {', 5), '');
+});
+
+test('Enter on a line that ends its block dedents one level', () => {
+  assert.equal(enterIndent('        return', 14), '    ');
+  assert.equal(enterIndent('        return x > 3', 20), '    ');
+  assert.equal(enterIndent('    pass', 8), '');
+  assert.equal(enterIndent('            break', 17), '        ');
+  assert.equal(enterIndent('        continue  # next', 24), '    ');
+  assert.equal(enterIndent('return', 6), '', 'cannot go below column 0');
+  assert.equal(enterIndent('      pass', 10), '    ', 'a stray column goes to the stop below');
+  assert.equal(enterIndent('    returned = 1', 16), '    ', 'a name that starts with return is not return');
+  assert.equal(enterIndent('    passed = 1', 14), '    ');
+  assert.equal(enterIndent('    return', 8), '    ', 'Enter in the middle of the word keeps the indent');
+});
+
+test('Enter replaces a selection and indents from where it started', () => {
+  assert.deepEqual(newlineEdit('def f():', 8, 8), { text: 'def f():\n    ', start: 13, end: 13 });
+  assert.deepEqual(newlineEdit('    abc def', 7, 11), { text: '    abc\n    ', start: 12, end: 12 });
+  assert.deepEqual(newlineEdit('        return', 14, 14), { text: '        return\n    ', start: 19, end: 19 });
+});
+
+test('Tab and Shift+Tab on a multi-line selection indent and dedent every line it touches', () => {
+  const text = 'a\n  b\n    c\nd';
+  const all = indentEdit(text, 0, text.length, false);
+  assert.equal(all.text, '    a\n      b\n        c\n    d');
+  assert.equal(indentEdit(all.text, all.start, all.end, true).text, text, 'Shift+Tab undoes it exactly');
+  // A selection that starts mid-line and ends mid-line still takes the whole lines.
+  const part = indentEdit('one\ntwo\nthree', 2, 9, false);
+  assert.equal(part.text, '    one\n    two\n    three');
+  assert.ok(part.start <= part.end);
+  // Shift+Tab on lines with less than a level takes what is there, and never eats text.
+  assert.equal(indentEdit('  a\n b\nc', 0, 8, true).text, 'a\nb\nc');
+  // A selection that ends at the very start of a line does not touch that line.
+  assert.equal(indentEdit('a\nb\nc', 0, 4, false).text, '    a\n    b\nc');
+});
+
+// -------------------------------------------------------------- navigation ----
+
+import { navPages, scriptsCapable, SCRIPTS_NAV } from './scripts-model.js';
+
+const PAGES = [{ id: 'grid' }, { id: 'pid' }, { id: 'data' }, { id: 'config' }];
+const CRIO = { nodes: [{ id: 'gse', caps: ['valves', 'scripts'] }] };
+
+test('Scripts joins the nav after Data and before Config, only where the driver supports scripts', () => {
+  assert.deepEqual(navPages(PAGES, CRIO).map((p) => p.id), ['grid', 'pid', 'data', 'scripts', 'config']);
+  assert.equal(navPages(PAGES, CRIO).find((p) => p.id === 'scripts'), SCRIPTS_NAV);
+  assert.equal(SCRIPTS_NAV.href, '/scripts.html');
+  // Legacy drivers (no nodes, or nodes without the capability) get the config's pages untouched.
+  assert.equal(navPages(PAGES, { nodes: [] }), PAGES);
+  assert.equal(navPages(PAGES, {}), PAGES);
+  assert.equal(navPages(PAGES, null), PAGES);
+  assert.equal(navPages(PAGES, { nodes: [{ caps: ['valves'] }] }), PAGES);
+  assert.equal(scriptsCapable({ nodes: [{ caps: undefined }] }), false);
+  // A spectator window is view-only: never.
+  assert.equal(navPages(PAGES, CRIO, { spectator: true }), PAGES);
+  // No Config entry: after Data. Neither: at the end. Already listed: left alone.
+  assert.deepEqual(navPages([{ id: 'grid' }, { id: 'data' }, { id: 'x' }], CRIO).map((p) => p.id), ['grid', 'data', 'scripts', 'x']);
+  assert.deepEqual(navPages([{ id: 'grid' }], CRIO).map((p) => p.id), ['grid', 'scripts']);
+  const own = [{ id: 'scripts', label: 'Mine' }, ...PAGES];
+  assert.equal(navPages(own, CRIO), own);
+  // The input is never changed.
+  assert.equal(PAGES.length, 4);
+});

@@ -3,7 +3,7 @@
 Status: **built** (branch `crio-migration`, Phase 3): the checker,
 interpreter, sequence engine and the bundle path are in `crio/controller/script/`. Sections 1 to 11
 are the language as designed; section 12 lists what was decided where they were silent, and where
-the build differs from them. GC's side (program store, Scripts tab, the `.pyi` stub, sequences and hold points on the existing screens) is built and described in sections 8 and 9.
+the build differs from them. GC's side (program store, Scripts page, the `.pyi` stub, sequences and hold points on the existing screens) is built and described in sections 8 and 9.
 
 StandScript is how the team writes control logic for the stand without editing
 the controller: sequences, interlocks, trips and one-off test logic. Scripts are
@@ -141,9 +141,9 @@ def copv_press():
     open(GND_GN2_PRESS)
     for target in [500, 1500, 3000, 4500]:
         hold_point(f"Proceed to {target} psi?")
-        gn2_press.enable(setpoint=target)
-        if not wait_until(GN2_BUS_PT > target - gn2_press.deadband, timeout=120):
-            gn2_press.disable()
+        gn2Press.enable(setpoint=target)
+        if not wait_until(GN2_BUS_PT > target - gn2Press.deadband, timeout=120):
+            gn2Press.disable()
             warn(f"Timed out short of {target} psi")
             return
 ```
@@ -187,8 +187,9 @@ trip(PT_CHAMBER > 650, when=hot_fire.running, message="Chamber overpressure")
 ```
 
 A trip is evaluated in the scan's safety phase, before regulators and scripts.
-Its only possible effect is a latched stand-wide ABORT. `abortAbove` on a
-regulator and `abortConditions` on a JSON sequence become trips internally.
+Its only possible effect is a latched stand-wide ABORT. A regulator's
+`abortAbove` is checked in the same phase by the regulator itself, and a JSON
+sequence's `abortConditions` are guards around that sequence (see §12).
 
 ### 4.5 `permit` — refuse a command unless
 
@@ -268,7 +269,7 @@ and the readings involved.
 ## 8. From file to stand
 
 ```
-scripts/<stand>/*.py          tracked in git, edited in any editor or on the Scripts tab
+scripts/<stand>/*.py          tracked in git, edited in any editor or on the Scripts page
         │  check        the controller's own checker: bundle.check on a connected controller,
         ▼               the local `python -m controller.script check` when none is connected
 bundle = stand config (with its JSON autosequences) + scripts, hashed
@@ -284,7 +285,7 @@ folder (not its subfolders) are scripts. GC reads them (`server/crio/program-sto
 puts them in the bundle as `scripts: {"name.py": source}` next to `stand`, and
 watches the folder: an edit made in any editor is checked and synced after a
 short quiet time, on the same rules as a change to the config. A save from the
-Scripts tab copies the old file to `scripts/<stand>/backups/` first (the newest 20
+Scripts page copies the old file to `scripts/<stand>/backups/` first (the newest 20
 per file are kept; git-ignored, like `config/backups/`).
 
 **What counts as taken.** A script or config change is not "applied" because it
@@ -293,10 +294,10 @@ was saved. GC offers the bundle and reports what the controller did with it:
 | Controller's answer | GC shows |
 |---|---|
 | taken | in sync |
-| refused: a script does not check, or a regulator is bad | `CONFIG DIFFERS` on the controller's link chip, the diagnostics on the Scripts tab (one log line, not one per diagnostic), and the controller keeps its previous program. It is not offered again until the config or a script changes |
+| refused: a script does not check, or a regulator is bad | `CONFIG DIFFERS` on the controller's link chip, the diagnostics on the Scripts page (one log line, not one per diagnostic), and the controller keeps its previous program. It is not offered again until the config or a script changes |
 | not now: a sequence is running, the stand is in ABORT, or the stand is ARMED and the change is more than sequences | `CONFIG DIFFERS` with the reason. It goes in when the stand is idle and disarmed (for ARMED, GC offers it once; the controller takes a change to sequences alone and says "disarm first" to anything else) |
 
-The Config page's save toast and the Scripts tab say the same thing, so a save
+The Config page's save toast and the Scripts page say the same thing, so a save
 that only reached the file reads as "saved, but not applied" with the reason.
 A save is refused while a sequence runs, as a config save is.
 
@@ -329,7 +330,7 @@ arrives after that hold has ended releases nothing: the controller refuses a
 token that is not the current hold's. Proceed moves the stand away from safe, so
 it takes a held SHIFT, as starting a sequence does.
 
-**Parameters** are edited on the Scripts tab within their limits (`POST /api/params`
+**Parameters** are edited on the Scripts page within their limits (`POST /api/params`
 -> `param.set`) and need no upload.
 
 **The COPV Press Tool.** On the cRIO drivers the tool's window is the front end of
@@ -345,16 +346,20 @@ tool is the old press-step tool, unchanged.
 
 ## 9. Watching it run
 
-The **Scripts** tab of the Config page (cRIO drivers only; it does not exist
-on a legacy driver) has three columns.
+The **Scripts** page (`/scripts.html`; cRIO drivers only) has its own tab in the
+top nav, between Data and Config. The tab is added by GC when the connected driver
+reports the `scripts` capability, so it is not in `stand.json`; on a legacy driver
+it does not exist, and the page, opened by hand, says scripts need the cRIO driver.
+The page has no control sidebar: it wants the whole window, and starting a sequence
+or answering a hold point is the job of the Control Grid and P&ID. ABORT is Escape,
+here as everywhere. It has three columns.
 
 - **Files**, left: each file with a status dot (ok, warning, error) from the last
   check; **+ New** creates one.
-- **Editor**, centre: a plain editor (line numbers, Tab and Shift+Tab to indent,
-  Enter keeps the indent, light syntax colour, Ctrl+S saves the file). The checker
-  runs on what is typed, a moment after the last key, and the diagnostics under the
-  editor are links to their lines. The line the running sequence is on is marked.
-  The editor never handles Escape: it is ABORT here as everywhere.
+- **Editor**, centre: line numbers, light syntax colour, Ctrl+S saves the file. The
+  checker runs on what is typed, a moment after the last key, and the diagnostics
+  under the editor are links to their lines (a link into a collapsed cell opens it).
+  The line the running sequence is on is marked. Details below.
 - **Online**, right, live from telemetry: whether the controller has this program
   (in sync / differs / refused, and why); the running sequence, its file and line,
   and what it waits for; each rule, `@when` and trip with whether its condition is
@@ -364,6 +369,65 @@ on a legacy driver) has three columns.
 
 Valve cards and the P&ID show the owning rule, sequence or regulator on any valve
 a script is holding.
+
+### The editor
+
+| Key | Does |
+|---|---|
+| `Ctrl+S` | Save the file (the controller then takes it as in section 8) |
+| `Tab` / `Shift+Tab` | Indent / dedent one level (four spaces); on a selection of several lines, every line it touches |
+| `Enter` | New line with the same indent; one level deeper after a line ending in `:`; one level shallower after `return`, `pass`, `break` or `continue` |
+| `Backspace` | In a line's leading spaces, back to the previous indent stop instead of one space |
+| `Ctrl+Space` | Open the completion list here |
+| `Ctrl+Shift+Enter` | Start a new cell (see below) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo. The editor keeps its own history, so it covers typing, indents, completions and collapsing a cell alike |
+
+**Completion** opens as you type a name, and after a `.` on an object it knows. Up and
+Down move, `Tab` or `Enter` accepts, typing narrows the list, and it closes on any
+character that cannot be part of a name, on a click elsewhere, or when the caret
+moves off the word. **It never uses Escape**: Escape is ABORT, and with the list open
+it still aborts. The list offers what the checker would accept at that point:
+
+- the built-ins (`open`, `close`, `pulse`, `wait`, `at`, `wait_until`, `hold_point`,
+  `run`, `start`, `log`, `warn`, `abort`, `safe_all`, `valid`, `rate`, `avg`, `elapsed`,
+  `abs`, `min`, `max`, `clamp`, `round`, `ton`, `tof`, `rising`, `falling`) where the unit allows
+  them (`wait` and its kin only in a `@sequence`, `start` only in a `@rule` or `@when`,
+  commands not inside a `trip` or `permit` condition), `guard` after `with`, `param`
+  after `name =` at the top level, `trip` and `permit` at the start of a top-level
+  line, the stand values `armed`, `aborted`, `link_ok`, `scan_time`, and the
+  keywords the language has;
+- every valve, sensor, regulator and JSON sequence of the stand, each with what it is
+  and its real id (hyphens are underscores in a script: `SV_LOXV` is `SV-LOXV`);
+- the scripts' own constants, parameters, variables and `@sequence` functions, from the
+  controller's last check and from the text being typed (a name just typed is offered
+  before the file is saved), and the locals of the unit you are in. A `@rule` or
+  `@when` is not offered as a value; the checker refuses it;
+- after a dot: a valve's `is_open`, `is_closed`, `owner`, `time_in_state`, `amps`,
+  `energized`, `fault`; a regulator's `enabled`, `active`, `setpoint`, `deadband` (a
+  GOX purge loop has no setpoint or deadband) and its methods `enable(`, `disable()`,
+  `set(`; a sequence's `running`;
+- inside a call, its keyword arguments (`setpoint=` in `bb_ox.enable(`, `label=` in
+  `@sequence(`, `timeout=` in `wait_until(`).
+
+Nothing is offered inside a comment or a string, except a name inside the braces of an
+f-string.
+
+**Cells.** A line `# %%` (optionally `# %% Title`) starts a new cell, the marker VS Code
+and Jupytext use, so the file stays plain Python that any editor understands; to the
+checker and the controller it is a comment. Text before the first marker is the first
+cell. A file with no marker looks as it always did. The editor draws each cell as its
+own block with a header bar carrying the title, and a chevron in the gutter collapses or
+expands it (**Collapse all** and **Expand all** do every cell). **+ Cell** or
+`Ctrl+Shift+Enter` inserts a marker: on a blank line it takes the line, otherwise it
+goes on a new line after the caret's line, with the title selected for you to type over.
+Cells are only a view: collapsing a cell hides its lines, never changes them, and a save
+writes exactly the text of the file, markers included. Line numbers stay the real
+ones, so diagnostics, the running-line marker and the checker's `file:line` all line
+up; a diagnostic or the running line inside a collapsed cell is shown on its header.
+
+**Scrolling.** The caret's line is kept in view with a margin of a few lines whenever it
+moves (typing at the bottom, Enter, the arrow keys, accepting a completion, jumping to
+a diagnostic), so a new line never sits behind the bottom edge.
 
 ## 10. Testing a script before it touches the stand
 

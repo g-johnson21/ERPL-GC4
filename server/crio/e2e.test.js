@@ -180,10 +180,10 @@ async function startStack(t, { scripts = {} } = {}) {
   const cfg = configStore.get();
   const logDir = path.join(recDir, 'blackbox');
 
-  // The shipped Draco example plus whatever the test adds, in a temp folder: the real scripts/ is never written.
+  // A fixed copy of the Draco example (fixtures/draco-example.py, so edits to the real scripts/ cannot change this test) plus whatever the test adds, in a temp folder: the real scripts/ is never written.
   const scriptsDir = path.join(recDir, 'scripts');
   fs.mkdirSync(scriptsDir);
-  fs.copyFileSync(path.join(root, 'scripts', 'draco', 'example.py'), path.join(scriptsDir, 'example.py'));
+  fs.copyFileSync(path.join(root, 'server', 'crio', 'fixtures', 'draco-example.py'), path.join(scriptsDir, 'example.py'));
   for (const [name, text] of Object.entries(scripts)) fs.writeFileSync(path.join(scriptsDir, name), text);
   const programStore = new ProgramStore(scriptsDir, { debounceMs: 50 });
 
