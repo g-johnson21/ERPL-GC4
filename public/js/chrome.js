@@ -6,10 +6,10 @@
  * recording options all come from stand.json.
  */
 import { bus } from './bus.js';
-import { $, el, clear, icon, fmtDuration, fmtBytes, fmtValue, fmtClock, confirmAction, promptAction, shiftGate, setShiftRequired, toast, valueWidthCh } from './util.js';
+import { $, el, clear, icon, fmtDuration, fmtBytes, fmtCount, fmtValue, fmtClock, confirmAction, promptAction, shiftGate, setShiftRequired, toast, valueWidthCh } from './util.js';
 import { currentTheme, toggleTheme, applyConfigDefault } from './theme.js';
 import { KEY_RESERVED, keyLabel } from './seq-model.js';
-import { visibleSequences, sequenceSignature, holdPoint, sequenceStatusLine } from './scripts-model.js';
+import { visibleSequences, sequenceSignature, holdPoint, sequenceStatusLine, navPages } from './scripts-model.js';
 import { mountAlerts } from './alerts.js';
 import { mountTimers, openTimerDialog } from './timers.js';
 import { mountCopvPress, openCopvPressDialog } from './copv-press.js';
@@ -18,7 +18,7 @@ import { gn2Card, update as updateGn2Card } from './gn2-card.js';
 
 // ============================================================== HEADER =====
 
-export function mountHeader(activePage) {
+export function mountHeader(activePage, { arm = false } = {}) {
   const cfg = bus.config;
   const spectator = bus.spectator;
   const header = el('header.app-header');
@@ -26,17 +26,14 @@ export function mountHeader(activePage) {
   // Nulls filtered rather than passed through: `Node.append` stringifies them
   // into a literal "null" in the header, unlike el()'s own child handling.
   header.append(...[
-    el('div.brand', {},
-      themedLogo(cfg.ui.logo, 'org-logo'),
-      el('span.brand-mark', { text: cfg.ui.brand }),
-      cfg.meta.standName
-        ? el('span.brand-stand', {},
-            themedLogo(cfg.meta.standLogo, 'stand-logo'),
-            el('span', { text: cfg.meta.standName })
-          )
-        : null
+    // Brand plate: the ERPL mark and the stand's name. The product name
+    // (cfg.ui.brand) stays in the tab title, where the browser shows it anyway.
+    el('div.brand', { title: cfg.meta.subtitle || '' },
+      themedLogo(cfg.ui.logo, 'org-logo') || el('span.brand-mark', { text: cfg.ui.brand }),
+      cfg.meta.standName ? el('span.brand-stand', { text: cfg.meta.standName }) : null
     ),
-    el('nav.nav', {}, cfg.ui.pages.map((page) =>
+    // Scripts is added here, not in stand.json, when the driver supports it.
+    el('nav.nav', {}, navPages(cfg.ui.pages, bus.state, { spectator }).map((page) =>
       el('a', {
         href: page.href,
         class: page.id === activePage ? 'active' : '',
@@ -47,19 +44,34 @@ export function mountHeader(activePage) {
     // operator. Spectators get a badge in its place saying what this window
     // is — the absence of every control is otherwise indistinguishable from a
     // page that failed to finish loading.
-    spectator
-      ? el('span.spectator-badge', {
-          html: `${icon('eye', 13)}<span>SPECTATOR · VIEW ONLY</span>`,
+    // The well: a recess in the header plate holding the readouts and LOG.
+    el('div.header-well', {},
+      el('div.header-status#header-status'),
+      spectator
+      ? el('div.hs-item.spectator-badge', {
           title: 'This window is served by the read-only spectator port.\n'
                + 'It shows live telemetry and cannot command the stand.',
-        })
+        },
+          el('span.hs-label', { text: 'Station' }),
+          el('span.hs-value.info', { html: `${icon('eye', 13)}<span>SPECTATOR · VIEW ONLY</span>` })
+        )
       : recordingControl(),
-    el('div.header-spacer'),
-    el('div.header-status#header-status'),
+      el('div.header-spacer')
+    ),
+    // STATE (with ARM / DISARM) closes the well. Built once and kept: the
+    // readouts are rebuilt every 250 ms, which would swallow a click.
+    stateControl({ spectator, arm }),
     // Hangs below the header when a hardware link is down. Positioned out of
     // flow and click-through, so it never moves or covers a control.
     el('div.link-alert#link-alert', { role: 'status', 'aria-live': 'assertive' }),
-    el('span.clock#header-clock', { text: '--:--:--' }),
+    // Local time, or the sequence's T+ while one runs (local time then moves
+    // up into the eyebrow, so the plate never loses it).
+    // The right-hand bookend: one plate holding the clock and the icon cells.
+    el('div.header-end', {}, ...[
+    el('div.clock-plate#clock-plate', {},
+      el('span.hs-label#clock-label', { text: 'Local' }),
+      el('span.clock#header-clock', { text: '--:--:--' })
+    ),
     el('button.icon-btn#timer-btn', {
       title: 'New timer / stopwatch — optionally watching a PT for a leak check (T)',
       'aria-label': 'New timer',
@@ -89,16 +101,18 @@ export function mountHeader(activePage) {
       html: icon('panel'),
       onclick: toggleSidebar,
     })
+    ].filter(Boolean)),
   ].filter(Boolean));
 
   document.body.prepend(header);
   syncThemeIcon();
+  window.addEventListener('resize', fitHeader);
 
   // The link indicators show an age, which has to keep counting between
   // telemetry frames — and especially after they stop arriving, which is
   // exactly when an operator is reading them.
   setInterval(() => {
-    $('#header-clock').textContent = fmtClock(Date.now());
+    updateClock();
     updateHeaderStatus();
   }, 250);
 
@@ -136,8 +150,8 @@ export function mountHeader(activePage) {
     // rest of the hotkeys down with it.
     if (e.target instanceof Element && e.target.matches('input, textarea, select')) return;
     // Not on the Config page: that is where the keybinds are being chosen and
-    // the editor is full of keys of its own.
-    if (activePage !== 'config' && handleSequenceKey(e)) return;
+    // the editor is full of keys of its own. The Scripts page is a code editor, the same.
+    if (activePage !== 'config' && activePage !== 'scripts' && handleSequenceKey(e)) return;
     if (e.key === '\\') { toggleSidebar(); }
     if (isTimerKey(e)) { e.preventDefault(); openTimerDialog(); }
     if (isPressKey(e)) { e.preventDefault(); openCopvPressDialog(); }
@@ -241,6 +255,15 @@ function syncThemeIcon() {
   if (btn) btn.innerHTML = icon(currentTheme() === 'dark' ? 'sun' : 'moon');
 }
 
+function updateClock() {
+  const local = fmtClock(Date.now());
+  const seq = bus.state?.sequence;
+  const running = Boolean(seq?.running && Number.isFinite(seq.t));
+  $('#clock-plate').dataset.seq = running ? (seq.hold ? 'hold' : 'run') : '';
+  $('#clock-label').textContent = running ? `Local ${local}` : 'Local';
+  $('#header-clock').textContent = running ? `T+${seq.t.toFixed(1)}` : local;
+}
+
 function toggleSidebar() {
   $('.sidebar')?.classList.toggle('collapsed');
   window.dispatchEvent(new Event('resize'));
@@ -265,40 +288,64 @@ function updateHeaderStatus() {
 
   const chips = [];
 
+  // What is driving the stand: the simulator, the cRIO, the PANDA/NIDAQ pair.
+  const stand = readout('Stand', (s.driver.name || 'driver').toUpperCase(), '', s.driver.detail || '');
+  stand.classList.add('hs-stand');
+  chips.push(stand);
+
   // Losing the browser's own link to the server is reported separately from
-  // the hardware links: the device chips below are then a snapshot of what was
-  // true when the stream died, not what is true now.
-  if (!bus.connected) chips.push(chip('LINK LOST', 'danger', true));
+  // the hardware links: the device readouts below are then a snapshot of what
+  // was true when the stream died, not what is true now.
+  if (!bus.connected) chips.push(readout('Server', 'LINK LOST', 'danger strong'));
 
-  for (const dev of s.driver.devices || []) chips.push(linkChip(dev, s));
+  const devices = s.driver.devices || [];
+  for (const dev of devices) chips.push(linkChip(dev, s, devices.length === 1));
 
-  if (s.abort.active) chips.push(chip('ABORT', 'danger', true));
-  else if (s.armed) chips.push(chip('ARMED', 'danger', true));
-  else chips.push(chip('SAFE', 'ok'));
+  updateStateControl(s);
 
   // Instrumentation is zeroed from the Data page, but a tare changes what the
-  // readings mean on EVERY screen. One chip in the shared header says so
+  // readings mean on EVERY screen. One readout in the shared header says so
   // without putting a marker on every card, bubble and strip readout.
   const tared = Object.entries(s.sensors)
     .filter(([, r]) => Number.isFinite(r.tare) && r.tare !== 0)
     .map(([id]) => id);
   if (tared.length) {
-    const node = chip(`TARE ${tared.length}`, 'warn');
-    node.title = `Zero offsets are applied to: ${tared.join(', ')}\n`
-      + (bus.spectator ? 'The operator manages them from the Data page.' : 'Manage them on the Data page.');
+    const node = readout('Tare', 'ZEROED', 'warn',
+      `Zero offsets are applied to: ${tared.join(', ')}\n`
+      + (bus.spectator ? 'The operator manages them from the Data page.' : 'Manage them on the Data page.'));
+    node.lastChild.prepend(slot(String(tared.length), 3));
+    node.classList.add('hs-tare');
     chips.push(node);
   }
 
   if (s.sequence.running) {
     const held = holdPoint(s.sequence);
-    chips.push(chip(`${s.sequence.name}  T+${s.sequence.t.toFixed(1)}${held ? '  HOLD' : ''}`, 'warn', true));
+    const node = readout('Sequence', s.sequence.name, held ? 'warn' : 'info');
+    // T+ lives on the clock plate; this copy is for the phone layout, which drops the plate.
+    node.lastChild.append(slot(`T+${s.sequence.t.toFixed(1)}`, 8, '.hs-sub.seq-t'));
+    if (held) node.lastChild.append(el('span.hs-sub', { text: 'HOLD' }));
+    chips.push(node);
   }
-  // No REC chip: the log control a few inches to the left says the same thing
-  // with the file name attached, and two indicators for one fact is how a
-  // header runs out of room for the ones that have no duplicate.
+  // No REC readout here: the LOG readout beside this strip says the same thing
+  // with the file name attached.
 
   host.append(...chips);
   updateLinkAlert(s);
+  fitHeader();
+}
+
+/**
+ * Whether this stand's readouts fit the window is a question of content as
+ * much as width -- two links, a tare and a running sequence need room that
+ * one link does not -- so the second step of giving room back (base.css,
+ * .app-header.compact) is decided by measuring, not by a breakpoint. Measured
+ * un-compacted each time, in one task, so nothing paints in between.
+ */
+function fitHeader() {
+  const header = $('.app-header');
+  if (!header) return;
+  header.classList.remove('compact');
+  header.classList.toggle('compact', header.scrollWidth > header.clientWidth + 1);
 }
 
 /**
@@ -328,7 +375,6 @@ function updateLinkAlert(s) {
     clear(host);
     for (const dev of down) {
       host.append(el(`div.link-alert-row.${dev.required ? 'danger' : 'warn'}`, {},
-        el('span.dot'),
         el('strong', { text: `${(dev.key || dev.name || 'device').toUpperCase()} DISCONNECTED` }),
         el('span.link-alert-why')
       ));
@@ -351,8 +397,78 @@ function updateLinkAlert(s) {
   });
 }
 
-function chip(text, kind = '', live = false) {
-  return el(`span.chip.${kind}${live ? '.live' : ''}`, {}, el('span.dot'), text);
+/**
+ * A fixed-width slot for a number that changes. The header is right-anchored,
+ * so a value that widened by one digit used to shove every cell to its left
+ * sideways; in a slot it can only change inside its own box. Tabular figures
+ * are 1ch each, so `ch` is the worst case in characters (measured, with room
+ * for the unit letters).
+ */
+function slot(text, ch, cls = '') {
+  return el(`span.slot${cls}`, { style: { width: `${ch}ch` }, text });
+}
+
+/** STATE, with ARM / DISARM. */
+function stateControl({ spectator, arm }) {
+  return el('div.hs-item.hs-state#hs-state', { dataset: { state: 'safe' } },
+    el('div.hs-state-read', {},
+      el('span.hs-label', { text: 'State' }),
+      el('span.hs-value#hs-state-value', {}, el('span', { text: '––' }))
+    ),
+    spectator ? null : armControl(arm)
+  );
+}
+
+/**
+ * ARM / DISARM, moved here from the sidebar unchanged in behaviour: the same
+ * two buttons, ids and calls, side by side so a double click on one can never
+ * land on the other. No confirmation dialog, as before: one click arms, one
+ * click disarms. ARM is only offered on the pages that used to have it (the
+ * actuation pages); DISARM is on every operator page.
+ */
+function armControl(withArm) {
+  return el('div.arm-acts', {},
+    withArm ? el('button.hdr-plate.arm-act#btn-arm', {
+      html: '<span>ARM</span>',
+      title: 'ARM the stand: energises the relay that powers every valve',
+      // No confirmation dialog: one click arms.
+      onclick: () => bus.setArmed(true),
+    }) : null,
+    el('button.hdr-plate.disarm-act#btn-disarm', {
+      html: '<span>DISARM</span>',
+      title: 'DISARM the stand: drops the valve power relay',
+      onclick: () => bus.setArmed(false),
+    })
+  );
+}
+
+function updateStateControl(s) {
+  const cell = $('#hs-state');
+  if (!cell) return;
+  const state = s.abort.active ? 'abort' : s.armed ? 'armed' : 'safe';
+  cell.dataset.state = state;
+  const value = $('#hs-state-value');
+  value.className = `hs-value ${state === 'safe' ? 'ok' : 'strong'}`;
+  value.firstChild.textContent = state.toUpperCase();
+
+  const armBtn = $('#btn-arm');
+  const disarmBtn = $('#btn-disarm');
+  if (armBtn) {
+    armBtn.dataset.active = String(s.armed);
+    armBtn.disabled = s.armed || s.abort.active;
+  }
+  if (disarmBtn) {
+    disarmBtn.dataset.active = String(!s.armed);
+    disarmBtn.disabled = !s.armed;
+  }
+}
+
+/** One status-strip readout: eyebrow label over a value in its state colour. */
+function readout(label, value, kind = '', title = '') {
+  return el('div.hs-item', { title: title || null },
+    el('span.hs-label', { text: label }),
+    el('span', { class: `hs-value ${kind}`.trim() }, el('span', { text: value }))
+  );
 }
 
 /**
@@ -364,7 +480,7 @@ function chip(text, kind = '', live = false) {
  * "NO LINK" cannot distinguish a cable knocked out two seconds ago from a
  * board that never came up, and those are different problems.
  */
-function linkChip(dev, snapshot) {
+function linkChip(dev, snapshot, only = false) {
   const label = (dev.key || dev.name || 'link').toUpperCase();
   const age = deviceAgeMs(dev, snapshot);
   // A device that has never delivered but knows when it started counts up
@@ -372,22 +488,29 @@ function linkChip(dev, snapshot) {
   // from one that has been dead since boot.
   const wait = age === null ? waitingMs(dev, snapshot) : null;
 
-  let text, kind;
+  let text, kind, counting = null;
   if (dev.connected) {
-    text = `${label} LIVE`;
+    text = 'LIVE';
     kind = 'ok';
   } else if (wait !== null) {
-    text = `${label} ${fmtAge(wait)}`;
+    text = 'WAITING';
+    counting = wait;
     kind = dev.required ? 'danger' : 'warn';
   } else if (age === null) {
-    text = `${label} NO LINK`;                 // never said anything
+    text = 'NO LINK';                          // never said anything
     kind = dev.required ? 'danger' : 'warn';
   } else {
-    text = `${label} ${fmtAge(age)}`;
+    text = 'LOST';
+    counting = age;
     kind = dev.required ? 'danger' : 'warn';
   }
 
-  const node = chip(text, kind, !dev.connected);
+  // A driver with one device calls it the LINK; with several, each readout is
+  // labelled with its device (NIDAQ, PANDA).
+  const node = readout(only ? 'Link' : `Link · ${label}`, text, kind);
+  const value = node.lastChild;
+  node.classList.add('hs-link');
+  if (counting !== null) value.append(slot(fmtAge(counting), 7));
 
   // The measured rate rides inside the same chip rather than beside it: "is
   // the link up" and "is it keeping up" are one question, and an operator
@@ -410,9 +533,19 @@ function linkChip(dev, snapshot) {
   // this screen. Said on the chip only when it is NOT (and then in the chip's
   // warn colour): in sync is the normal case and goes in the tooltip.
   const differs = dev.connected && dev.sync === 'differs';
-  if (differs && kind === 'ok') node.classList.replace('ok', 'warn');
-  const extra = [scanText ?? (rate !== null ? fmtHz(rate) : null), liveAge, differs ? 'CONFIG DIFFERS' : null].filter(Boolean);
-  if (extra.length) node.append(el('span.chip-rate', { text: extra.join(' · ') }));
+  if (differs && kind === 'ok') value.classList.replace('ok', 'warn');
+  // Rate (and jitter) and age each get a slot; only CONFIG DIFFERS, a state
+  // rather than a number, takes its natural width.
+  const extra = [
+    scan ? slot(fmtHz(scan.hz), 9, '.hs-sub') : rate !== null ? slot(fmtHz(rate), 9, '.hs-sub') : null,
+    scan && Number.isFinite(scan.jitterMs) ? slot(`±${scan.jitterMs.toFixed(1)} ms`, 9, '.hs-sub') : null,
+    liveAge ? slot(liveAge, 5, '.hs-sub') : null,
+    differs ? el('span.hs-sub', { text: 'CONFIG DIFFERS' }) : null,
+  ].filter(Boolean);
+  extra.forEach((node, i) => {
+    if (i) value.append(el('span.hs-sub', { text: '·' }));
+    value.append(node);
+  });
 
   node.title = [
     dev.detail || label,
@@ -434,7 +567,7 @@ function syncTitle(dev) {
     ? ['configuration: in sync with this screen']
     : ['configuration: DIFFERS from this screen. The controller keeps running its own program.',
        dev.syncReason ? `Why: ${dev.syncReason}` : 'It takes this one when it is disarmed, idle and out of ABORT.',
-       'The Scripts tab on the Config page has the detail.'];
+       'The Scripts page has the detail.'];
 }
 
 /** The scan-timing lines of a controller node's chip tooltip. */
@@ -515,9 +648,27 @@ function sinceServerMs(t, snapshot) {
  * while the tanks were still up.
  */
 function recordingControl() {
-  return el('div.rec-control', {},
-    el('button.btn.rec-new#rec-new', {
-      html: `${icon('record', 13)}<span>Start New Log File</span>`,
+  return el('div.hs-item.rec-control', {},
+    el('div.rec-readout', {},
+      el('span.rec-head', {},
+        el('span.hs-label', { text: 'Log' }),
+        slot('', 8, '.hs-label.rec-elapsed#rec-elapsed')
+      ),
+      el('button.hs-value.rec-indicator#rec-indicator', {
+        dataset: { active: 'false' },
+        title: 'Recording status — click for the recorded files on this machine',
+        onclick: toggleFilePopover,
+      },
+        el('span.rec-name#rec-name', { text: NOT_LOGGING }),
+        // Rows and size, each in a slot: they climb all through a run.
+        el('span.rec-meta#rec-meta', { hidden: true },
+          slot('', 5, '.hs-sub#rec-rows'), el('span.hs-sub', { text: 'rows ·' }), slot('', 8, '.hs-sub#rec-size'))
+      )
+    ),
+    // A fixed-width tray: START LOG fills it; NEW FILE and STOP share it.
+    el('div.rec-acts', {},
+    el('button.hdr-plate.rec-act.rec-new#rec-new', {
+      html: `${icon('record', 9)}<span>Start log</span>`,
       title: 'Open a new CSV. If one is already open it is closed first, so a\n'
            + 'second attempt lands in its own file rather than at the end of the first.',
       onclick: startNewLog,
@@ -525,22 +676,25 @@ function recordingControl() {
     // Only while something is open — a stop button that is never available is
     // clutter, and one that is always available invites a click that does
     // nothing.
-    el('button.btn.rec-halt.hidden#rec-halt', {
-      html: icon('stop', 13),
+    el('button.hdr-plate.rec-act.rec-halt.hidden#rec-halt', {
+      html: `${icon('stop', 9)}<span>Stop</span>`,
       title: 'Close the current log file',
       'aria-label': 'Stop logging',
       onclick: () => bus.stopRecording(),
-    }),
-    el('button.rec-indicator#rec-indicator', {
-      dataset: { active: 'false' },
-      title: 'Recording status — click for the recorded files on this machine',
-      onclick: toggleFilePopover,
-    },
-      el('span.rec-dot'),
-      el('span.rec-name#rec-name', { text: 'Not Currently Logging' }),
-      el('span.rec-meta#rec-meta', { text: '' })
+    })
     )
   );
+}
+
+const NOT_LOGGING = 'NOT LOGGING';
+
+/** Elapsed run time in at most 8 characters: 12:34, then 1:02:03 up to 99:59:59. */
+function fmtRunTime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
 }
 
 const LOG_NAME_KEY = 'gc4-log-name';
@@ -589,11 +743,15 @@ function updateRecordingControl() {
   if (!rec || !indicator) return;
 
   indicator.dataset.active = String(rec.active);
-  $('#rec-name').textContent = rec.active ? rec.file : 'Not Currently Logging';
+  $('#rec-name').textContent = rec.active ? rec.file : NOT_LOGGING;
   // Rows and size beside the name: the one failure this control can hide is a
   // file that is open but not filling.
   const stats = `${fmtDuration(rec.elapsed)} · ${rec.rows.toLocaleString()} rows · ${fmtBytes(rec.bytes)}`;
-  $('#rec-meta').textContent = rec.active ? stats : '';
+  $('#rec-meta').hidden = !rec.active;
+  $('#rec-rows').textContent = rec.active ? fmtCount(rec.rows) : '';
+  $('#rec-size').textContent = rec.active ? fmtBytes(rec.bytes) : '';
+  $('#rec-elapsed').textContent = rec.active ? fmtRunTime(rec.elapsed) : '';
+  $('#rec-new span').textContent = rec.active ? 'New file' : 'Start log';
   // Both the untruncated name and the stats live here, because the header
   // drops one and clips the other when the window is narrow.
   indicator.title = rec.active
@@ -624,7 +782,12 @@ function toggleFilePopover() {
     ),
     el('div.file-list#file-list', {}, el('div.empty-note', { text: 'Loading…' }))
   );
-  $('#rec-indicator').after(panel);
+  // Hung from the body, not the LOG cell: the header's well clips what is
+  // inside it, and this panel drops below the header.
+  const cell = $('#rec-indicator').closest('.rec-control').getBoundingClientRect();
+  panel.style.top = `${$('.app-header').getBoundingClientRect().bottom}px`;
+  panel.style.right = `${Math.max(8, document.documentElement.clientWidth - cell.right)}px`;
+  document.body.append(panel);
   refreshFileList();
 
   // Dismiss on a click anywhere outside. One teardown path for both ways of
@@ -770,20 +933,9 @@ export function mountSidebar(container) {
  * holds on a screen too short for even one column.
  */
 function armSection() {
+  // ARM / DISARM live in the header now, beside STATE (armControl()).
   return el('div.sidebar-section.pinned', {},
-    el('div.section-title', {}, 'Stand State'),
     el('div.arm-panel', {},
-      el('div.btn-row', {},
-        el('button.arm-btn.arm#btn-arm', {
-          text: 'ARM',
-          // No confirmation dialog: one click arms.
-          onclick: () => bus.setArmed(true),
-        }),
-        el('button.arm-btn.disarm#btn-disarm', {
-          text: 'DISARM',
-          onclick: () => bus.setArmed(false),
-        })
-      ),
       el('button.abort-btn#btn-abort', {
         text: 'ABORT',
         onclick: () => bus.abort('Operator abort'),
@@ -1498,19 +1650,7 @@ function updateSidebar() {
   updateBbStrip(s);
   queueMicrotask(updateCardSummaries);   // after this pass has updated the cards themselves
 
-  // --- ARM / ABORT ---
-  const armBtn = $('#btn-arm');
-  const disarmBtn = $('#btn-disarm');
-  if (armBtn) {
-    armBtn.dataset.active = String(s.armed);
-    armBtn.disabled = s.armed || s.abort.active;
-    armBtn.textContent = s.armed ? 'ARMED' : 'ARM';
-  }
-  if (disarmBtn) {
-    disarmBtn.dataset.active = String(!s.armed);
-    disarmBtn.disabled = !s.armed;
-  }
-
+  // --- ABORT --- (ARM / DISARM: updateStateControl, in the header)
   const banner = $('#abort-banner');
   if (banner) {
     // Only rebuild when the abort state actually changes. Rebuilding every
@@ -1812,7 +1952,7 @@ export async function bootPage(pageId, { sidebar = true, alerts = true } = {}) {
   // Named on <body> so the stylesheet can lay a spectator page out
   // differently — a one-link nav is not worth a row on a phone.
   document.body.classList.toggle('spectator', bus.spectator);
-  mountHeader(pageId);
+  mountHeader(pageId, { arm: !bus.spectator });
 
   const body = el('div.app-body');
   const content = el('main.content');
@@ -1837,5 +1977,5 @@ export async function bootPage(pageId, { sidebar = true, alerts = true } = {}) {
 }
 
 function pageLabel(id) {
-  return bus.config.ui.pages.find((p) => p.id === id)?.label || id;
+  return navPages(bus.config.ui.pages, bus.state, { spectator: bus.spectator }).find((p) => p.id === id)?.label || id;
 }

@@ -13,6 +13,7 @@ import {
   defaultLayout, reconcile, moveItem, removeItem, setItemSize, setPanelSize, setPanelCols,
   movePanel, addPanel, removePanel, ensurePanel, setLaneWidth, setLaneWidths, setLaneFill, resizePair, placements, splitColumns, panelExtent,
   reconcilePresets, activePreset, setActiveLayout, selectPreset, addPreset, renamePreset, removePreset, MAX_PRESETS,
+  setChannelColor, cleanColor, MAX_CUSTOM_COLORS,
 } from './data-layout.js';
 
 const groups = [
@@ -206,4 +207,28 @@ test('presets: delete shows a neighbour and keeps the last one; the count is cap
   assert.equal(removePreset(P, P.list[0].id), P, 'the last preset stays');
   while (P.list.length < MAX_PRESETS) P = addPreset(P, groups);
   assert.equal(addPreset(P, groups), P);
+});
+
+test('line colours: presets by token, customs remembered, junk and vanished channels dropped', () => {
+  let P = reconcilePresets(null, groups);
+  assert.deepEqual(P.colors, {});
+  P = setChannelColor(P, 'PT1', 'series-3');
+  P = setChannelColor(P, 'PT2', '#FF00AA');
+  assert.deepEqual(P.colors, { PT1: 'series-3', PT2: '#ff00aa' });
+  assert.deepEqual(P.customColors, ['#ff00aa'], 'a preset is not a custom swatch');
+  P = setChannelColor(P, 'PT1', 'default');
+  assert.deepEqual(P.colors, { PT2: '#ff00aa' });
+  for (let i = 0; i < MAX_CUSTOM_COLORS + 3; i++) P = setChannelColor(P, 'TC1', `#0000${String(i).padStart(2, '0')}`);
+  assert.equal(P.customColors.length, MAX_CUSTOM_COLORS);
+  assert.equal(P.customColors[0], '#000010', 'newest first');
+  assert.equal(cleanColor('red'), null);
+  assert.equal(cleanColor('series-9'), null);
+  const round = reconcilePresets(JSON.parse(JSON.stringify(P)), groups);
+  assert.deepEqual(round, P, 'survives a save');
+  const swept = reconcilePresets({ ...P, colors: { ...P.colors, GONE: '#123456', PT3: 'url(x)' }, customColors: ['nope'] }, groups);
+  assert.equal(swept.colors.GONE, undefined);
+  assert.equal(swept.colors.PT3, undefined);
+  assert.deepEqual(swept.customColors, []);
+  const kept = addPreset(selectPreset(P, P.active), groups);
+  assert.deepEqual(kept.colors, P.colors, 'colours are shared by every preset');
 });

@@ -383,7 +383,7 @@
       "decimals": 0,
       "min": 0,
       "max": 10000,
-      "warnHigh": 6000,
+      "warnHigh": 6005,
       "dangerHigh": 6020,
       "calibration": {
         "slope": 1,
@@ -539,7 +539,7 @@
       "decimals": 0,
       "min": 0,
       "max": 10000,
-      "warnHigh": 6000,
+      "warnHigh": 6005,
       "dangerHigh": 6020,
       "calibration": {
         "slope": 1,
@@ -695,7 +695,7 @@
       "decimals": 1,
       "min": 0,
       "max": 500,
-      "warnHigh": 115,
+      "warnHigh": 116,
       "dangerHigh": 120,
       "calibration": {
         "slope": 1,
@@ -1856,7 +1856,7 @@
       },
       "pneu": {
         "label": "Pneumatic",
-        "color": "#22c55e",
+        "color": "#9aa5b1",
         "width": 3
       },
       "vent": {

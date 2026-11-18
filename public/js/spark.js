@@ -132,10 +132,13 @@ export function tracePath(series, seconds, w, h, x = 0, y = 0, now = Date.now())
  * Draw a trace onto a canvas, sized to its CSS box at device resolution.
  *
  * options:
- *   color   stroke colour (a resolved CSS colour, not a var())
+ *   color   stroke colour (a resolved CSS colour, not a var()); default --trace
  *   fill    true to tint under the trace (reserved for out-of-limit channels)
  *   grid    colour for a single dashed midline, or null for none
  *   axis    colour for right-edge min/max labels, or null for none
+ *   yAxis   colour for sparse left-edge labels (top / mid / bottom of the
+ *           range; two on a short trace, none on a tiny one), or null
+ *   baseline colour for a hairline along the bottom of the plot, or null
  *   markers [{ t, color, label?, dashed? }] vertical lines at absolute times,
  *           drawn behind the trace (valve actuations on the Data page)
  *   cursor  { t } an absolute time to mark with a hairline and a dot on the
@@ -167,23 +170,53 @@ export function drawTrace(canvas, series, seconds, options = {}) {
     ctx.setLineDash([]);
   }
 
-  // With an axis, the trace gives up a gutter on the right for the labels
-  // rather than having them printed over its newest samples.
-  const pw = options.axis ? Math.max(10, w - 34) : w;
+  // With an axis, the trace gives up a gutter for the labels rather than
+  // having them printed over its samples. The left gutter is sized from the
+  // labels in steps of 8px, so the trace does not twitch as digits change.
   const now = Date.now();
   const t0 = now - seconds * 1000;
-  const tx = (t) => ((t - t0) / (seconds * 1000)) * pw;
+  const font = `9px ${cssVar('--font', 'sans-serif')}`;
+  const win = windowed(series, seconds, w, now);
+  const range = win && yRange(win.lo, win.hi);
+  const ticks = options.yAxis && range ? (h >= 44 ? 3 : h >= 24 ? 2 : 0) : 0;
+  const labels = [];
+  for (let i = 0; i < ticks; i++) labels.push(fmtAxis(range.hi - ((range.hi - range.lo) * i) / (ticks - 1)));
+  let ox = 0;
+  if (labels.length) {
+    ctx.font = font;
+    ox = Math.ceil((Math.max(...labels.map((l) => ctx.measureText(l).width)) + 5) / 8) * 8;
+  }
+  canvas.plotLeft = ox;
+  const pw = Math.max(10, (options.axis ? w - 34 : w) - ox);
+  const tx = (t) => ox + ((t - t0) / (seconds * 1000)) * pw;
+
+  if (options.baseline) {
+    ctx.strokeStyle = options.baseline;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(ox, h - 0.5);
+    ctx.lineTo(ox + pw, h - 0.5);
+    ctx.stroke();
+  }
+  if (labels.length) {
+    ctx.fillStyle = options.yAxis;
+    ctx.textAlign = 'left';
+    labels.forEach((l, i) => {
+      ctx.textBaseline = i === 0 ? 'top' : i === labels.length - 1 ? 'bottom' : 'middle';
+      ctx.fillText(l, 0, i === 0 ? 0 : i === labels.length - 1 ? h - 1 : h / 2);
+    });
+  }
 
   // Markers go down before the early return: a valve that cycled on a
   // channel with no data yet is still worth seeing on it.
   if (options.markers?.length) {
     ctx.lineWidth = 1;
-    ctx.font = '9px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+    ctx.font = font;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
     for (const m of options.markers) {
       const x = Math.round(tx(m.t)) + 0.5;
-      if (x < 0 || x > pw) continue;
+      if (x < ox || x > ox + pw) continue;
       ctx.strokeStyle = withAlpha(m.color, 0.75);
       ctx.setLineDash(m.dashed ? [3, 2] : []);
       ctx.beginPath();
@@ -193,19 +226,18 @@ export function drawTrace(canvas, series, seconds, options = {}) {
       // A label on a trace too short to hold one would only cover it.
       if (m.label && h >= 24) {
         ctx.fillStyle = m.color;
-        ctx.fillText(m.label, Math.min(x + 2, pw - ctx.measureText(m.label).width), 1);
+        ctx.fillText(m.label, Math.min(x + 2, ox + pw - ctx.measureText(m.label).width), 1);
       }
     }
     ctx.setLineDash([]);
   }
 
-  const win = windowed(series, seconds, pw, now);
   if (!win) return null;
-  const { lo, hi } = yRange(win.lo, win.hi);
+  const { lo, hi } = range;
   const span = hi - lo || 1;
-  const px = (p) => Math.max(0, p[0]) * pw;
+  const px = (p) => ox + Math.max(0, p[0]) * pw;
   const py = (p) => h - ((p[1] - lo) / span) * h;
-  const color = options.color || '#818cf8';
+  const color = options.color || cssVar('--trace');
 
   if (options.fill) {
     ctx.beginPath();
@@ -230,7 +262,7 @@ export function drawTrace(canvas, series, seconds, options = {}) {
   ctx.stroke();
 
   if (options.axis) {
-    ctx.font = '9px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+    ctx.font = font;
     ctx.fillStyle = options.axis;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
@@ -242,7 +274,7 @@ export function drawTrace(canvas, series, seconds, options = {}) {
   if (!options.cursor) return null;
   const s = sampleAt(series, options.cursor.t);
   if (!s || s.t < t0) return null;
-  const cx = Math.round(Math.max(0, tx(s.t))) + 0.5;
+  const cx = Math.round(Math.max(ox, tx(s.t))) + 0.5;
   const cy = h - ((s.v - lo) / span) * h;
   ctx.strokeStyle = options.cursor.color || withAlpha(color, 0.5);
   ctx.lineWidth = 1;
@@ -269,9 +301,9 @@ export function cssVar(name, fallback = '') {
 
 /** Trace colour for a channel status: quiet ink when nominal, signal otherwise. */
 export function statusColor(status) {
-  if (status === 'danger') return cssVar('--danger', '#ef4444');
-  if (status === 'warn') return cssVar('--warn', '#f59e0b');
-  return cssVar('--spark', '#818cf8');
+  if (status === 'danger') return cssVar('--danger');
+  if (status === 'warn') return cssVar('--warn');
+  return cssVar('--trace');
 }
 
 function withAlpha(color, alpha) {

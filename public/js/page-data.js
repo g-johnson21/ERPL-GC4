@@ -21,7 +21,7 @@
  */
 import { bus } from './bus.js';
 import { bootPage } from './chrome.js';
-import { $, el, clear, icon, fmtValue, fmtRate, normalize, valueWidthCh, toast } from './util.js';
+import { $, el, clear, icon, fmtValue, fmtRate, valueWidthCh, toast } from './util.js';
 import { WINDOWS, drawTrace, statusColor, cssVar, windowChips } from './spark.js';
 import * as DL from './data-layout.js';
 
@@ -295,6 +295,7 @@ const sparkView = new WeakMap(); // canvas -> view, for the hover readout
 function build() {
   const host = $('#data-body');
   cancelDrag();
+  closeColorPicker();
   clear(host);
   views = [];
   panelTares = [];
@@ -460,7 +461,7 @@ function panelNode(panel, ctx, lane) {
   const group = panel.group ? ctx.groupById.get(panel.group) : null;
   const title = panel.title || group?.label || 'Panel';
   const ext = DL.panelExtent(panel, HEAD_PX, { fill: !!lane.fill });
-  const style = { '--group-color': group?.color || 'var(--text-muted)' };
+  const style = {};
   // Compact lines share one reading width, so everything after the name —
   // trend, reading, rate — lines up down the panel like table columns.
   const rows = panel.items.filter((it) => DL.itemSize(panel, it) === 'compact');
@@ -486,7 +487,6 @@ function panelNode(panel, ctx, lane) {
       onpointerdown: editing ? (e) => pressDrag(e, 'panel', { panelId: panel.id }) : null,
     },
       editing ? el('span.grip', { title: 'Drag to move this panel', text: '⋮⋮' }) : null,
-      el('span.group-swatch'),
       editing && !panel.group
         ? el('input.panel-title', {
           value: title,
@@ -541,15 +541,11 @@ function panelTools(panel) {
 
 function itemNode(panel, item, ctx) {
   const sensor = ctx.sensorById.get(item.id);
-  const group = ctx.groupOf.get(item.id);
   const size = DL.itemSize(panel, item);
   const view = size === 'compact' ? sensorRow(sensor) : sensorCard(sensor, size);
   views.push(view);
   const node = view.node;
   node.dataset.sensor = sensor.id;
-  // A channel carries its own group's colour wherever it is put, so a copy in
-  // a Watch panel still says LOX or Fuel at a glance.
-  node.style.setProperty('--group-color', group?.color || '#64748b');
   if (editing) {
     node.addEventListener('pointerdown', (e) => pressDrag(e, 'item', { sensorId: sensor.id, fromPanel: panel.id }));
     node.append(itemTools(panel, item, size));
@@ -562,6 +558,12 @@ function itemTools(panel, item, size) {
   const set = (s) => commit(DL.setItemSize(layout, renderedGroups, panel.id, item.id, s));
   const dup = DL.placements(layout, item.id) > 1;
   return el('div.item-tools', {},
+    el('button.lb-btn.color-btn', {
+      title: `Line colour for ${item.id}`,
+      'aria-label': `Line colour for ${item.id}`,
+      'aria-haspopup': 'dialog',
+      onclick: (e) => openColorPicker(e.currentTarget, item.id),
+    }, el('span.cp-dot')),
     el('div.seg.xs', {},
       [['large', 'L'], ['card', 'C'], ['compact', '≡']].map(([s, label]) => el('button', {
         class: size === s ? 'active' : '', text: label, title: `Show ${item.id} ${s === 'compact' ? 'as a compact line' : `as a ${s} card`}`,
@@ -692,10 +694,13 @@ function showDaqFault(node, daq) {
 /**
  * A card: the standard size, or `large` for the channels being watched.
  *
- * The name leads and the tag follows it, not the other way round. On a wall
- * of twenty-two cards "LOX Tank Downstream" is what an operator is looking
- * for; PT4 is how they confirm it once found. The tag stays in monospace so
- * it still scans as an identifier.
+ *   LOX Tank Downstream        14.7 psi
+ *   PT4                    ▼ 0.3 psi/min
+ *   ~~~~~~~~~~~~~~ trace ~~~~~~~~~~~~~~~~
+ *
+ * Name and reading on one line, the tag and rate faint under them, the trace
+ * taking the rest. Window min/max, the DAQ channel and the board marker are
+ * in the card's tooltip: reference, not something to read mid-run.
  */
 function sensorCard(sensor, size = 'card') {
   // An empty title, so the card's own tooltip does not cover the hover readout.
@@ -704,9 +709,6 @@ function sensorCard(sensor, size = 'card') {
     sensor, kind: 'card', canvas,
     num: el('span.s-num', { style: { minWidth: `${valueWidthCh(sensor)}ch` }, text: '––––' }),
     rate: el('span.s-rate', { dataset: { dir: 'flat' }, text: '' }),
-    min: el('span', { text: '––' }),
-    max: el('span', { text: '––' }),
-    bar: el('i', { style: { width: '0%' } }),
     daq: el('span.s-daq.hidden'),
     ...tareControls(sensor),
   };
@@ -717,35 +719,24 @@ function sensorCard(sensor, size = 'card') {
     // Spread rather than a null: `dataset` is assigned wholesale, and a null
     // there lands in the DOM as the string "null".
     dataset: { status: 'stale', ...(sensor.board && { board: 'true' }) },
+    style: { '--line': lineCss(sensor.id) },
   },
     el('div.s-top', {},
-      el('span.s-name', { text: sensor.name, title: sensor.name }),
+      el('span.s-swatch'),
+      el('span.s-name', { text: sensor.name }),
+      el('span.s-id', { text: sensor.id }),
+      // Width reserved for the widest reading in range, so the units label
+      // never shifts as digits come and go.
+      el('span.s-value', {}, v.num, el('span.s-units', { text: sensor.units }))
+    ),
+    el('div.s-sub', {},
       // Why there is no reading, when the DAQ says (an uncalibrated load
       // cell, an open input). Hidden while the channel is healthy.
       v.daq,
-      el('span.s-status')
-    ),
-    // Window min/max on the face of the card rather than in its tooltip:
-    // "how high did it peak" is asked during the run, and an answer that
-    // needs a mouse hover is an answer nobody gets while working the valves.
-    // It rides in the tag row rather than taking one of its own, because a
-    // row costs every card 13px.
-    el('div.s-sub', {},
-      el('span.s-id', { text: sensor.id }),
-      el('span.s-ch', { text: channelLabel(sensor), title: channelTitle(sensor) }),
-      el('span.s-stat', {}, el('i', { text: 'MIN' }), v.min),
-      el('span.s-stat', {}, el('i', { text: 'MAX' }), v.max),
-      v.tb, v.tx
-    ),
-    el('div.s-value', {},
-      // Width reserved for the widest reading in range, so the units label
-      // and the rate beside it never shift as digits come and go.
-      v.num,
-      el('span.s-units', { text: sensor.units }),
+      v.tb, v.tx,
       v.rate
     ),
-    canvas,
-    el('div.s-bar', {}, v.bar)
+    canvas
   );
   return v;
 }
@@ -778,8 +769,8 @@ function sensorRow(sensor) {
   sparkView.set(canvas, v);
   v.node = el('div.sensor-row', {
     dataset: { status: 'stale', ...(sensor.board && { board: 'true' }) },
+    style: { '--line': lineCss(sensor.id) },
   },
-    el('span.s-status'),
     el('span.r-name', { text: sensor.name, title: `${sensor.name} · ${sensor.id}\n${channelTitle(sensor)}` }),
     canvas,
     v.daq,
@@ -916,7 +907,7 @@ function buildTelemetry(host, groups) {
       v.node = el('tr', {
         class: i === 0 ? 'group-first' : '',
         dataset: { status: 'stale' },
-        style: { '--group-color': group.color || '#64748b' },
+        style: { '--group-color': group.color || 'var(--idle)' },
       },
         el('td.t-sub.opt', {}, el('span.group-swatch'), el('span', { text: group.label })),
         el('td.t-tag', { text: s.id }),
@@ -975,8 +966,10 @@ function update() {
     v.node.dataset.status = m.status;
     v.rate.textContent = m.rate.text;
     v.rate.dataset.dir = m.rate.dir;
-    v.min.textContent = fmtValue(m.stats.min, sensor.decimals);
-    v.max.textContent = fmtValue(m.stats.max, sensor.decimals);
+    if (v.min) {
+      v.min.textContent = fmtValue(m.stats.min, sensor.decimals);
+      v.max.textContent = fmtValue(m.stats.max, sensor.decimals);
+    }
 
     if (v.kind === 'tele') {
       v.num.textContent = m.daq ? (DAQ_FAULTS[m.daq]?.[0] || String(m.daq).toUpperCase()) : fmtValue(m.value, sensor.decimals);
@@ -984,10 +977,9 @@ function update() {
     } else {
       v.num.textContent = fmtValue(m.value, sensor.decimals);
       showDaqFault(v.daq, m.daq);
-      if (v.bar) v.bar.style.width = `${normalize(m.value, sensor.min, sensor.max) * 100}%`;
       v.node.title = `${sensor.id} — ${sensor.name}\n`
         + `min ${fmtValue(m.stats.min, sensor.decimals)} · max ${fmtValue(m.stats.max, sensor.decimals)} `
-        + `${sensor.units} over ${windowSeconds}s`;
+        + `${sensor.units} over ${windowSeconds}s\n${channelTitle(sensor)}`;
     }
     drawSpark(v, m.status);
   }
@@ -1049,19 +1041,105 @@ function windowStats(id, seconds) {
 // --------------------------------------------------------------- sparkline --
 
 function drawSpark(view, status) {
-  const alarm = status === 'danger' || status === 'warn';
-  // Table rows and compact lines are short: no midline there, just the trace
-  // — and no marker labels, which would sit on top of it.
+  // No grid and no fill: the trace alone, in the alarm colour when out of
+  // limits. Short traces (table rows, compact lines) get no marker labels,
+  // which would sit on top of them.
   const short = view.kind !== 'card';
   const hovered = hover?.view === view;
+  const alarm = status === 'warn' || status === 'danger';
   const sample = drawTrace(view.canvas, bus.history.get(view.sensor.id), windowSeconds, {
-    color: statusColor(status),
-    fill: alarm,
-    grid: short ? null : cssVar('--border', '#232326'),
+    color: alarm ? statusColor(status) : lineColor(view.sensor.id),
+    // A plot gets a sparse left axis and a faint baseline; lines and table
+    // rows are too short to carry them.
+    yAxis: short ? null : cssVar('--text-faint'),
+    baseline: short ? null : cssVar('--border'),
     markers: showValves ? valveMarkers(!short) : null,
     cursor: hovered ? { t: hoverTime() } : null,
   });
   if (hovered) showHoverTip(view.sensor, sample);
+}
+
+// ------------------------------------------------------------ line colour --
+
+/** A channel's stored colour as CSS (a preset follows the theme). */
+function lineCss(id, c = presets?.colors?.[id]) {
+  return !c ? 'var(--trace)' : c.startsWith('#') ? c : `var(--${c})`;
+}
+
+/** The same, resolved for the canvas. */
+function lineColor(id, c = presets?.colors?.[id]) {
+  return !c ? cssVar('--trace') : c.startsWith('#') ? c : cssVar(`--${c}`, cssVar('--trace'));
+}
+
+/**
+ * The colour popover, from a channel's tools in Customize. Closes on its X or
+ * a click outside it -- never on Esc, which is ABORT on every page.
+ */
+let colorPop = null;
+function openColorPicker(btn, id) {
+  closeColorPicker();
+  const pop = el('div.color-pop', { role: 'dialog', 'aria-label': `Line colour for ${id}` });
+  const pick = (c) => {
+    presets = DL.setChannelColor(presets, id, c);
+    savePresets();
+    for (const v of views) if (v.sensor.id === id) v.node.style.setProperty('--line', lineCss(id));
+    update();
+    render();
+    pop.querySelector('.cp-swatch.active')?.focus();
+  };
+  const render = () => {
+    const cur = presets.colors[id] || null;
+    const swatch = (c, label) => el('button.cp-swatch', {
+      type: 'button',
+      class: `${c === cur ? 'active' : ''} ${c ? '' : 'cp-default'}`,
+      'aria-pressed': String(c === cur),
+      'aria-label': label,
+      title: label,
+      style: { '--sw': lineCss(id, c) },
+      onclick: () => pick(c),
+    });
+    const now = lineColor(id);
+    clear(pop);
+    pop.append(...[
+      el('div.cp-head', {},
+        el('span', { text: `${id} line` }),
+        el('button.lb-btn', { type: 'button', 'aria-label': 'Close', title: 'Close', text: '✕', onclick: closeColorPicker })),
+      el('div.cp-row', {},
+        swatch(null, 'Default'),
+        DL.COLOR_PRESETS.map((c) => swatch(c, `Preset ${c.replace('series-', '')}`))),
+      presets.customColors.length
+        ? el('div.cp-row', {}, presets.customColors.map((c) => swatch(c, `Custom ${c}`)))
+        : null,
+      el('label.cp-custom', {},
+        el('input', {
+          type: 'color',
+          value: /^#[0-9a-f]{6}$/i.test(now) ? now : '#ffffff',
+          'aria-label': `Custom colour for ${id}`,
+          onchange: (e) => pick(e.target.value),
+        }),
+        el('span', { text: 'Custom…' })),
+    ].filter(Boolean));
+  };
+  render();
+  document.body.append(pop);
+  const r = btn.getBoundingClientRect();
+  const left = Math.min(r.left, innerWidth - pop.offsetWidth - 8);
+  const top = r.bottom + 4 + pop.offsetHeight > innerHeight ? r.top - 4 - pop.offsetHeight : r.bottom + 4;
+  Object.assign(pop.style, { left: `${Math.max(4, left)}px`, top: `${Math.max(4, top)}px` });
+  const outside = (e) => { if (!pop.contains(e.target) && !btn.contains(e.target)) closeColorPicker(); };
+  document.addEventListener('pointerdown', outside, true);
+  colorPop = { pop, btn, outside };
+  (pop.querySelector('.cp-swatch.active') || pop.querySelector('.cp-swatch'))?.focus();
+}
+
+function closeColorPicker() {
+  if (!colorPop) return;
+  const { pop, btn, outside } = colorPop;
+  colorPop = null;
+  document.removeEventListener('pointerdown', outside, true);
+  const hadFocus = pop.contains(document.activeElement);
+  pop.remove();
+  if (hadFocus && btn.isConnected) btn.focus();
 }
 
 // -------------------------------------------------------- valve actuations --
@@ -1093,8 +1171,8 @@ function actuations() {
 }
 
 function valveMarkers(labels) {
-  const open = cssVar('--ok', '#22c55e');
-  const closed = cssVar('--danger', '#ef4444');
+  const open = cssVar('--ok');
+  const closed = cssVar('--danger');
   return actuations().map((a) => ({
     t: a.t,
     color: a.state === 'OPEN' ? open : closed,
@@ -1128,10 +1206,12 @@ function onSparkMove(e) {
   const r = canvas.getBoundingClientRect();
   if (!r.width) return;
   const prev = hover?.view;
+  const x0 = canvas.plotLeft || 0;   // left axis gutter, set by drawTrace
+  const pw = Math.max(1, r.width - x0);
   hover = {
     view,
-    frac: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
-    width: r.width,
+    frac: Math.min(1, Math.max(0, (e.clientX - r.left - x0) / pw)),
+    width: pw,
     x: e.clientX,
     y: e.clientY,
   };
@@ -1222,7 +1302,6 @@ function moveDrag(e) {
     drag.dx = Math.min(drag.x0 - r.left, 60);
     drag.dy = Math.min(drag.y0 - r.top, 20);
     drag.ghost = el('div.dash-ghost', {},
-      el('span.group-swatch', { style: { background: getComputedStyle(drag.node).getPropertyValue('--group-color') } }),
       el('span', { text: drag.kind === 'item'
         ? `${drag.spec.sensorId} · ${drag.node.querySelector('.s-name, .r-name')?.textContent ?? ''}`
         : drag.node.querySelector('.col-label, .panel-title')?.textContent || drag.node.querySelector('.panel-title')?.value || 'Panel' }),

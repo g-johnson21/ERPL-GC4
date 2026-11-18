@@ -26,6 +26,8 @@ import {
 const SENSOR_KINDS = ['pressure', 'temperature', 'force', 'flow', 'level', 'voltage', 'other'];
 const VALVE_TYPES = ['solenoid', 'ball', 'butterfly', 'needle', 'igniter', 'motor'];
 const ID_RE = /^[A-Za-z0-9_-]+$/;
+/** A new group's colour: the --idle token, read as hex (a colour input and the config file both need one). */
+const idleHex = () => getComputedStyle(document.documentElement).getPropertyValue('--idle').trim();
 
 /** The NI module that carries each kind, where there is one. */
 const NI_CARD_FOR = { pressure: 'pt', temperature: 'tc', force: 'lc' };
@@ -65,7 +67,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
     for (const item of items()) {
       let col = byId.get(item.group);
       if (!col) {
-        col = { id: item.group, label: item.group || 'Other', color: '#64748b', defined: false, items: [] };
+        col = { id: item.group, label: item.group || 'Other', color: idleHex(), defined: false, items: [] };
         byId.set(col.id, col);
         cols.push(col);
       }
@@ -101,7 +103,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
   function moveGroup(id, beforeId) {
     const draft = getDraft();
     const groups = draft[groupsKey()];
-    if (!groups.some((g) => g.id === id)) groups.push({ id, label: id, color: '#64748b' });
+    if (!groups.some((g) => g.id === id)) groups.push({ id, label: id, color: idleHex() });
     const from = groups.findIndex((g) => g.id === id);
     const [g] = groups.splice(from, 1);
     let to = beforeId ? groups.findIndex((x) => x.id === beforeId) : -1;
@@ -248,7 +250,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
     const taken = new Set(groups.map((g) => g.id));
     let n = 1;
     while (taken.has(`group${n}`)) n++;
-    groups.push({ id: `group${n}`, label: `New group ${n}`, color: '#64748b' });
+    groups.push({ id: `group${n}`, label: `New group ${n}`, color: idleHex() });
     changed();
     const inputs = host?.querySelectorAll('.ch-col-label');
     inputs?.[inputs.length - 1]?.select();
@@ -295,7 +297,11 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       view === 'cards'
         ? modulesPanel()
         : el('div.ch-body', {},
-          board(cols),
+          el('section.cfg-pane.canvas.ch-canvas', {},
+            el('div.cfg-pane-head', {},
+              el('span.eyebrow', { text: view === 'sensors' ? 'Data page columns' : 'Control Grid sections' }),
+              el('span.sub', { text: `${cols.length} group${cols.length === 1 ? '' : 's'}` })),
+            board(cols)),
           inspector()
         )
     ));
@@ -389,14 +395,14 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
 
     const list = el('div.ch-list', { dataset: { group: col.id } }, col.items.map(card));
 
-    return el('section.ch-col', { dataset: { group: col.id }, style: { '--group-color': col.color || '#64748b' } },
+    return el('section.ch-col', { dataset: { group: col.id }, style: { '--group-color': col.color || 'var(--idle)' } },
       el('header.ch-col-head', {
         title: 'Drag to move this group',
         onpointerdown: (e) => pressDrag(e, 'group', col.id),
       },
         el('span.ch-grip', { text: '⋮⋮' }),
         el('input.ch-col-color', {
-          type: 'color', value: col.color || '#64748b', title: 'Group colour',
+          type: 'color', value: col.color || idleHex(), title: 'Group colour',
           onchange: (e) => { ensure().color = e.target.value; changed(); },
         }),
         el('input.ch-col-label', {
@@ -546,14 +552,16 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
   function inspector() {
     const item = items().find((x) => x.id === selected);
     if (!item) {
-      return el('aside.ch-inspector.empty', {},
+      return el('aside.ch-inspector.cfg-pane.insp.empty', {},
+        el('div.cfg-pane-head', {}, el('span.eyebrow', { text: view === 'sensors' ? 'Sensor' : 'Valve' })),
         el('p', { text: `Select a ${view === 'sensors' ? 'sensor' : 'valve'} to edit its name, group, range and wiring.` }));
     }
-    return el('aside.ch-inspector', {},
-      el('div.ch-insp-head', {},
+    return el('aside.ch-inspector.cfg-pane.insp', {},
+      el('div.cfg-pane-head.ch-insp-head', {},
+        el('span.eyebrow', { text: view === 'sensors' ? 'Sensor' : 'Valve' }),
         el('span.ch-insp-id', { text: item.id }),
         el('span.ch-insp-name', { text: item.name }),
-        el('button.btn.sm.danger', { type: 'button', style: { marginLeft: 'auto' }, onclick: () => deleteItem(item) }, 'Delete')
+        el('div.end', {}, el('button.btn.sm.danger', { type: 'button', onclick: () => deleteItem(item) }, 'Delete'))
       ),
       view === 'sensors' ? sensorFields(item) : valveFields(item)
     );

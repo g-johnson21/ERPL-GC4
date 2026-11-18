@@ -420,7 +420,48 @@ export function reconcilePresets(saved, groups, legacy = null) {
   }
   if (!list.length) list.push({ id: 'a', name: 'Default', layout: reconcile(legacy, groups) });
   const active = list.some((p) => p.id === saved?.active) ? saved.active : list[0].id;
-  return { v: 1, active, list };
+  const ids = new Set(groups.flatMap((g) => g.sensors.map((s) => s.id)));
+  const colors = {};
+  for (const [id, c] of Object.entries(saved?.colors && typeof saved.colors === 'object' ? saved.colors : {})) {
+    const clean = cleanColor(c);
+    if (ids.has(id) && clean) colors[id] = clean;
+  }
+  const customColors = [...new Set((Array.isArray(saved?.customColors) ? saved.customColors : [])
+    .map(cleanColor).filter((c) => c?.startsWith('#')))].slice(0, MAX_CUSTOM_COLORS);
+  return { v: 1, active, list, colors, customColors };
+}
+
+// ----------------------------------------------------------- line colours --
+//
+// A channel's trace colour, shared by every preset and every place it is drawn
+// (a copy in a Watch panel matches its original). Kept beside the presets:
+//
+//   colors: { PT4: 'series-3', TC2: '#ff00aa' }   // absent: --trace
+//   customColors: ['#ff00aa', …]                    // offered as extra swatches
+//
+// A preset is stored as its token name, not its value, so it follows the theme.
+
+export const COLOR_PRESETS = ['series-2', 'series-3', 'series-4', 'series-5', 'series-6'];
+export const MAX_CUSTOM_COLORS = 8;
+
+/** A storable colour: a preset token name or #rrggbb (lowercased), else null. */
+export function cleanColor(c) {
+  if (typeof c !== 'string') return null;
+  if (COLOR_PRESETS.includes(c)) return c;
+  return /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null;
+}
+
+/**
+ * Set (or, with null / 'default' / anything unusable, clear) one channel's
+ * colour. A custom hex goes to the front of the remembered swatches.
+ */
+export function setChannelColor(presets, sensorId, color) {
+  const clean = cleanColor(color);
+  const colors = { ...presets.colors };
+  if (clean) colors[sensorId] = clean; else delete colors[sensorId];
+  let customColors = presets.customColors || [];
+  if (clean?.startsWith('#')) customColors = [clean, ...customColors.filter((c) => c !== clean)].slice(0, MAX_CUSTOM_COLORS);
+  return { ...presets, colors, customColors };
 }
 
 export const activePreset = (presets) => presets.list.find((p) => p.id === presets.active) || presets.list[0];

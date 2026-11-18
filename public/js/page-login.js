@@ -32,7 +32,6 @@ if (auth.required === false || auth.authenticated === true) {
 }
 
 applyConfigDefault({ ui: { defaultTheme: auth.defaultTheme } });
-if (auth.accent) document.documentElement.style.setProperty('--accent', auth.accent);
 document.title = `${auth.brand || 'Ground Control'} · Unlock`;
 
 const input = el('input#pin', {

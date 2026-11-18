@@ -62,7 +62,6 @@ class Bus {
     // for a frame or two, which is exactly how an operator learns to ignore a
     // red chip that means something.
     this.connected = true;
-    this.applyAccent();
     this.connect();
     this.emit('config', this.config);
     this.emit('state', this.state);
@@ -78,14 +77,6 @@ class Bus {
    * controls whose only possible outcome is a rejection.
    */
   get spectator() { return this.config?.ui?.spectator === true; }
-
-  applyAccent() {
-    const accent = this.config?.ui?.accent;
-    if (accent) {
-      document.documentElement.style.setProperty('--accent', accent);
-      document.documentElement.style.setProperty('--accent-ink', contrastInk(accent));
-    }
-  }
 
   connect() {
     if (this.source) this.source.close();
@@ -125,7 +116,6 @@ class Bus {
       const changed = Array.isArray(note.changed) ? note.changed : [];
 
       this.config = await fetch('/api/config').then((r) => r.json());
-      this.applyAccent();
       this.emit('config', this.config);
 
       // Autosequences alone are taken in place: the listeners above have
@@ -598,15 +588,6 @@ function tagSlot(members, id) {
 function tagNumber(id) {
   const m = /^([A-Za-z]+)(\d+)$/.exec(id || '');
   return m ? { prefix: m[1].toUpperCase(), n: Number(m[2]) } : null;
-}
-
-function contrastInk(hex) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return '#ffffff';
-  const n = parseInt(m[1], 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  // Perceived luminance — dark ink on light accents, white on dark ones.
-  return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#10151c' : '#ffffff';
 }
 
 export const bus = new Bus();

@@ -166,11 +166,23 @@ export function fmtDuration(seconds) {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** A count in at most 5 characters: 999, 9.99k, 99.9k, 999k, 9.99M. */
+export function fmtCount(n) {
+  if (!Number.isFinite(n)) return '0';
+  if (n < 1000) return String(n);
+  if (n < 999500) return `${(n / 1e3).toFixed(n < 9995 ? 2 : n < 99950 ? 1 : 0)}k`;
+  return `${(n / 1e6).toFixed(n < 9995000 ? 2 : n < 99950000 ? 1 : 0)}M`;
+}
+
+/** A size in at most 8 characters (the header's slot): 999 B, 999.9 KB, 9.99 MB, 99.9 MB, 9.99 GB. */
 export function fmtBytes(n) {
   if (!Number.isFinite(n)) return '0 B';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(2)} MB`;
+  if (n < 1000) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024, i = 0;
+  // Step up before a value would print as 1000 or more.
+  while (v >= 999.95 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(i === 0 || v >= 10 ? 1 : 2)} ${units[i]}`;
 }
 
 /**
@@ -234,6 +246,7 @@ const ICON_PATHS = {
   chevronDown: '<path d="M6 9l6 6 6-6"/>',
   chevronRight: '<path d="M9 6l6 6-6 6"/>',
   chevronLeft: '<path d="M15 6l-6 6 6 6"/>',
+  code: '<path d="M8 7 3 12l5 5M16 7l5 5-5 5M13.5 5l-3 14"/>',
   timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V9.5M9.5 2.5h5M12 2.5V6M18.5 6.5l1.5-1.5"/>',
 };
 

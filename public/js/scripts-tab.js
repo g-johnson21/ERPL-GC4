@@ -1,9 +1,9 @@
-/* scripts-tab.js — the Scripts tab of the Config page (docs/crio/SCRIPTING.md section 9).
+/* scripts-tab.js — the Scripts page's workspace (docs/crio/SCRIPTING.md section 9).
  *
  * Three columns, left to right:
  *   FILES   every `scripts/<stand>/*.py`, a status dot each (ok / warning / error)
- *   EDITOR  a plain textarea with line numbers, Tab to indent, a little syntax
- *           colour laid behind it, Ctrl+S to save, and the checker's diagnostics
+ *   EDITOR  script-editor.js: line numbers, syntax colour, notebook cells (`# %%`),
+ *           completion, indentation, Ctrl+S to save; the checker's diagnostics
  *           underneath, each one a link to its line
  *   ONLINE  what the controller says it is doing right now: the running
  *           sequence and its current line, every rule and trip and whether its
@@ -13,21 +13,21 @@
  *
  * Nothing here decides anything: the server saves, the controller checks and
  * runs. This page sends text and shows what came back. Pure logic lives in
- * scripts-model.js (and is tested there).
+ * scripts-model.js, script-complete.js and script-cells.js (tested there).
  *
- * ESCAPE IS ABORT, as on every page. The editor handles Tab, Enter and Ctrl+S
- * and nothing else; it never stops Escape, so the station-wide handler in
- * chrome.js sees it from inside the textarea too.
+ * ESCAPE IS ABORT, as on every page. The editor never handles Escape (see
+ * script-editor.js), so the station-wide handler in chrome.js sees it from
+ * inside the textarea and the completion popup too.
  */
 import { bus } from './bus.js';
 import { el, clear, toast, promptAction } from './util.js';
 import {
   validScriptName, fileStatuses, diagnosticsByFile, countDiagnostics, describeSync, paramProblem,
-  ruleRows, ruleLabel, ruleState, fmtScriptValue, gutterText, lineStart, indentEdit, enterIndent, highlightLine,
-  sequenceStatusLine,
+  ruleRows, ruleLabel, ruleState, fmtScriptValue, sequenceStatusLine,
 } from './scripts-model.js';
+import { createScriptEditor } from './script-editor.js';
+import { buildCatalog } from './script-complete.js';
 
-const LINE_PX = 18;                 // the editor's line height; the gutter, overlay and marks all use it
 const CHECK_DEBOUNCE_MS = 700;      // quiet time after typing before the draft is checked
 const LIVE_MS = 250;                // the online column is redrawn at most this often
 
@@ -52,7 +52,7 @@ async function api(method, path, body) {
   }
 }
 
-/** What /api/scripts says, or null. The Config page asks once at boot to decide whether the tab exists. */
+/** What /api/scripts says, or null. The Scripts page asks once at boot to say whether this stand runs scripts at all. */
 export async function loadScriptsInfo() {
   try {
     const res = await fetch('/api/scripts', { cache: 'no-store' });
@@ -72,7 +72,10 @@ export function createScriptsTab() {
     unsub: null,
     timer: null,
     liveAt: 0,
-    rows: null,                   // the DOM nodes of the three columns
+    rows: null,                   // the DOM nodes of the three columns (rows.editor is the editor widget)
+    liveLine: 0,                  // the line the editor's running-line bar is on
+    catalogKey: null,             // what the completion catalog was built from
+    catalog: null,
   };
 
   // ------------------------------------------------------------ data ----
@@ -183,99 +186,66 @@ export function createScriptsTab() {
     if (line) jumpTo(line);
   }
 
-  function jumpTo(line) {
-    const ta = S.rows?.ta;
-    if (!ta) return;
-    const start = lineStart(ta.value, line);
-    const nl = ta.value.indexOf('\n', start);
-    ta.focus();
-    ta.setSelectionRange(start, nl < 0 ? ta.value.length : nl);
-    ta.scrollTop = Math.max(0, (line - 4) * LINE_PX);
-    syncScroll();
-  }
+  function jumpTo(line) { S.rows?.editor.jumpTo(line); }
 
   // ----------------------------------------------------------- layout ----
 
   function build() {
     const files = el('ul.sc-list');
-    const ta = el('textarea.sc-ta', {
-      spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', wrap: 'off', 'aria-label': 'StandScript source',
-    });
-    const gutter = el('pre.sc-gutter');
-    const hlInner = el('div.sc-hl-inner');
-    const hl = el('div.sc-hl', {}, hlInner);
-    const liveMark = el('div.sc-mark.live');
-    hlInner.append(liveMark);
     const diag = el('div.sc-diags');
     const statusText = el('span.sc-status');
     const nameLabel = el('span.sc-name');
-    const dirtyDot = el('span.sc-dirty.hidden', { title: 'Unsaved changes' });
+    const dirtyDot = el('span.sc-dirty.hidden', { title: 'Unsaved changes', text: 'Unsaved' });
     const saveBtn = el('button.btn.accent.sm', { text: 'Save', title: 'Save this file (Ctrl+S)', onclick: save });
     const revertBtn = el('button.btn.sm', { text: 'Revert', title: 'Discard unsaved changes to this file', onclick: revert });
     const checkBtn = el('button.btn.sm', { text: 'Check', title: 'Run the checker on what is in the editor', onclick: () => runCheck({ manual: true }) });
     const note = el('div.sc-note.hidden');
 
-    ta.addEventListener('input', () => {
-      const b = S.buffers.get(S.current);
-      if (!b) return;
-      b.text = ta.value;
-      drawOverlay(); drawFiles(); updateToolbar();
-      scheduleCheck();
+    const editor = createScriptEditor({
+      onSave: save,
+      onChange: (text) => {
+        const b = S.buffers.get(S.current);
+        if (!b) return;
+        b.text = text;
+        drawFiles(); updateToolbar();
+        scheduleCheck();
+      },
+      getCompletionContext: () => ({ catalog: completionCatalog() }),
     });
-    ta.addEventListener('scroll', syncScroll);
-    ta.addEventListener('keydown', onEditorKey);
 
-    const live = el('aside.sc-live');
+    const cellsBtn = (text, title, onclick) => el('button.btn.sm.ghost', { text, title, onclick });
+    const live = el('aside.sc-live.cfg-pane.insp');
     const root = el('div.sc', {},
-      el('aside.sc-files', {},
-        el('div.sc-head', {}, el('span.eyebrow', { text: 'Files' }),
-          el('button.btn.sm.ghost', { text: '+ New', title: 'Create a script file', onclick: newFile })),
+      // Files | editor | online view: each its own surface (STYLE_GUIDE §5 Config).
+      el('aside.sc-files.cfg-pane', {},
+        el('div.cfg-pane-head', {}, el('span.eyebrow', { text: 'Files' }),
+          el('div.end', {}, el('button.btn.sm.ghost', { text: '+ New', title: 'Create a script file', onclick: newFile }))),
         files,
         el('div.sc-dir#sc-dir')),
-      el('section.sc-main', {},
-        el('div.sc-toolbar', {}, nameLabel, dirtyDot, statusText, el('span.sc-grow'), checkBtn, revertBtn, saveBtn),
+      el('section.sc-main.cfg-pane.canvas', {},
+        el('div.cfg-pane-head.sc-toolbar', {}, nameLabel, dirtyDot, statusText, el('span.sc-grow'),
+          cellsBtn('+ Cell', 'Start a new cell here: inserts a `# %%` line (Ctrl+Shift+Enter)', () => editor.insertCell()),
+          cellsBtn('Collapse all', 'Collapse every cell', () => editor.foldAll(true)),
+          cellsBtn('Expand all', 'Expand every cell', () => editor.foldAll(false)),
+          checkBtn, revertBtn, saveBtn),
         note,
-        el('div.sc-ed', {}, gutter, el('div.sc-code', {}, hl, ta)),
+        editor.root,
         diag),
       live);
-    S.rows = { root, files, ta, gutter, hl, hlInner, liveMark, diag, statusText, nameLabel, dirtyDot, saveBtn, revertBtn, note, live, marks: [] };
+    S.rows = { root, files, editor, diag, statusText, nameLabel, dirtyDot, saveBtn, revertBtn, note, live };
     buildLive(live);
     return root;
   }
 
-  function onEditorKey(e) {
-    const ta = S.rows.ta;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
-    // Only Tab and Enter are the editor's. Everything else, Escape above all, goes on to the page.
-    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      e.preventDefault();
-      const edit = indentEdit(ta.value, ta.selectionStart, ta.selectionEnd, e.shiftKey);
-      applyEdit(ta, edit);
-      return;
+  /** Completion's names: the stand config's tags and the controller's last check of the scripts (rebuilt only when either changes). */
+  function completionCatalog() {
+    const summary = verdict()?.summary ?? S.status?.check?.summary ?? null;
+    const key = `${bus.state?.configVersion ?? ''}|${summary ? JSON.stringify([summary.names, summary.sequences, summary.params, summary.vars, summary.consts]) : ''}`;
+    if (S.catalogKey !== key) {
+      S.catalogKey = key;
+      S.catalog = buildCatalog({ config: bus.config, summary, names: summary?.names });
     }
-    if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && ta.selectionStart === ta.selectionEnd) {
-      e.preventDefault();
-      insertAtCursor(ta, `\n${enterIndent(ta.value, ta.selectionStart)}`);
-    }
-  }
-
-  /** Insert text where the caret is, through the browser's own edit path so Ctrl+Z still works. */
-  function insertAtCursor(ta, text) {
-    ta.focus();
-    if (!document.execCommand?.('insertText', false, text)) {
-      ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-  }
-
-  function applyEdit(ta, edit) {
-    if (edit.start === edit.end && edit.start > ta.selectionStart && edit.text.length - ta.value.length === edit.start - ta.selectionStart) {
-      insertAtCursor(ta, edit.text.slice(ta.selectionStart, edit.start));
-      return;
-    }
-    ta.value = edit.text;
-    ta.setSelectionRange(edit.start, edit.end);
-    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    return S.catalog;
   }
 
   // ----------------------------------------------------------- drawing ----
@@ -291,9 +261,10 @@ export function createScriptsTab() {
       const sev = status[name];
       S.rows.files.append(el('li', {},
         el('button.sc-file', { class: name === S.current ? 'active' : '', title: `${name} · ${sev === 'ok' ? 'checks clean' : sev}`, onclick: () => select(name) },
-          el('span.sc-dot', { dataset: { sev } }),
           el('span.sc-file-name', { text: name }),
-          dirty(name) ? el('span.sc-dirty', { title: 'Unsaved changes' }) : null)));
+          dirty(name) ? el('span.sc-dirty', { title: 'Unsaved changes', text: 'Unsaved' }) : null,
+          // The checker's verdict as a word in its colour; a clean file says nothing.
+          sev === 'ok' ? null : el('span.sc-sev', { dataset: { sev }, text: sev === 'error' ? 'Error' : 'Warn' }))));
     }
     if (!names.length) S.rows.files.append(el('li.sc-empty', { text: S.status?.available === false ? 'This stand has no scripts folder.' : 'No script files yet. + New creates one.' }));
     const dir = S.rows.root.querySelector('#sc-dir');
@@ -319,62 +290,22 @@ export function createScriptsTab() {
     r.note.textContent = b?.external ? 'This file also changed on disk (another editor or git). Your edits are kept; saving overwrites the disk copy.' : '';
   }
 
-  /** Put the current buffer in the editor. `reset` also moves the caret to the top. */
-  function drawEditor(reset) {
+  /** Put the current buffer in the editor (another file brings back its own history, folds and scroll). */
+  function drawEditor() {
     const r = S.rows;
     if (!r) return;
     const b = S.buffers.get(S.current);
-    const text = b ? b.text : '';
-    if (r.ta.value !== text) {
-      r.ta.value = text;
-    }
-    r.ta.disabled = !b;
-    if (reset) { r.ta.scrollTop = 0; r.ta.scrollLeft = 0; }
-    drawOverlay();
+    r.editor.open(S.current ?? '', b ? b.text : '', { disabled: !b });
+    drawEditorMarks();
     updateToolbar();
   }
 
-  /** The colour layer behind the (transparent) textarea, the gutter, and the marks for diagnostics. */
-  function drawOverlay() {
-    const r = S.rows;
-    const text = r.ta.value;
-    const lines = text.split('\n');
-    r.gutter.textContent = gutterText(text);
-    const frag = document.createDocumentFragment();
-    for (const line of lines) {
-      const row = el('div.sc-line');
-      const segs = highlightLine(line);
-      if (!segs.length) row.append(document.createTextNode('\u200b')); // keeps an empty line its height
-      for (const s of segs) row.append(s.cls ? el('span', { class: `tk-${s.cls}`, text: s.text }) : document.createTextNode(s.text));
-      frag.append(row);
-    }
-    // The lines go after the marks, which stay (the live mark is a fixed child).
-    for (const old of [...r.hlInner.querySelectorAll('.sc-line')]) old.remove();
-    r.hlInner.append(frag);
-    r.hlInner.style.minWidth = '100%';
-    drawEditorMarks();
-    syncScroll();
-  }
-
+  /** Diagnostics in the open file go on their real lines in the editor (a folded cell shows them on its header). */
   function drawEditorMarks() {
     const r = S.rows;
     if (!r) return;
-    for (const m of r.marks) m.remove();
-    r.marks = [];
     const mine = diagnosticsByFile(diagnostics())[S.current] || [];
-    for (const d of mine) {
-      if (!d.line) continue;
-      const m = el('div.sc-mark', { dataset: { sev: d.severity === 'warning' ? 'warning' : 'error' }, style: { top: `${(d.line - 1) * LINE_PX}px` } });
-      r.hlInner.insertBefore(m, r.hlInner.firstChild);
-      r.marks.push(m);
-    }
-  }
-
-  function syncScroll() {
-    const r = S.rows;
-    if (!r) return;
-    r.hlInner.style.transform = `translate(${-r.ta.scrollLeft}px, ${-r.ta.scrollTop}px)`;
-    r.gutter.style.transform = `translateY(${-r.ta.scrollTop}px)`;
+    r.editor.setMarks({ diagnostics: mine.map((d) => ({ line: d.line, severity: d.severity })) });
   }
 
   function drawDiagnostics() {
@@ -384,7 +315,7 @@ export function createScriptsTab() {
     const list = diagnostics();
     const c = countDiagnostics(list);
     const refusal = S.status?.sync?.find((s) => s.refusal)?.refusal;
-    r.diag.append(el('div.sc-diag-head', {},
+    r.diag.append(el('div.cfg-pane-head.sc-diag-head', {},
       el('span.eyebrow', { text: 'Diagnostics' }),
       el('span.sc-diag-count', { text: list.length ? `${c.errors} error${c.errors === 1 ? '' : 's'} · ${c.warnings} warning${c.warnings === 1 ? '' : 's'}` : 'none' }),
       verdict()?.via ? el('span.sc-via', { text: `checked by the ${verdict().via === 'controller' ? 'controller' : 'local checker'}` }) : null));
@@ -410,12 +341,14 @@ export function createScriptsTab() {
   function buildLive(host) {
     const sec = (id, title) => el('section.sc-sec', { id: `sc-${id}` }, el('div.sc-sec-head', {}, el('span.eyebrow', { text: title })), el('div.sc-sec-body'));
     host.append(
-      el('div.sc-sync#sc-sync'),
-      sec('sequence', 'Sequence'),
-      sec('rules', 'Rules and trips'),
-      sec('vars', 'Variables'),
-      sec('params', 'Parameters'),
-      sec('faults', 'Faults'));
+      el('div.cfg-pane-head', {}, el('span.eyebrow', { text: 'Online' }), el('span.sub', { text: 'the controller, live' })),
+      el('div.sc-live-body', {},
+        el('div.sc-sync#sc-sync'),
+        sec('sequence', 'Sequence'),
+        sec('rules', 'Rules and trips'),
+        sec('vars', 'Variables'),
+        sec('params', 'Parameters'),
+        sec('faults', 'Faults')));
   }
 
   const body = (id) => S.rows.live.querySelector(`#sc-${id} .sc-sec-body`);
@@ -569,13 +502,19 @@ export function createScriptsTab() {
 
   /** The editor's own marker for the line the running sequence is on, when it is in the open file. */
   function markLive(seq) {
-    const m = S.rows.liveMark;
     const here = seq?.running && seq.source === 'script' && seq.file === S.current && seq.line > 0;
-    m.style.display = here ? 'block' : 'none';
-    if (here) m.style.top = `${(seq.line - 1) * LINE_PX}px`;
+    const line = here ? seq.line : 0;
+    if (line !== S.liveLine) { S.liveLine = line; S.rows.editor.setMarks({ live: line }); }
   }
 
   // ------------------------------------------------------------- mount ----
+
+  /** Ctrl+S anywhere on the page saves the file (the browser's own "save page" is never wanted here). */
+  function onPageKey(e) {
+    // (The editor's own handler has already saved, and says so by preventing the default.)
+    if (e.defaultPrevented) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+  }
 
   function onState() {
     const rev = bus.state?.program?.rev;
@@ -589,6 +528,9 @@ export function createScriptsTab() {
       this.unmount();
       const root = build();
       panel.append(root);
+      S.rows.editor.relayout();
+      S.liveLine = 0;
+      document.addEventListener('keydown', onPageKey);
       drawFiles(); drawEditor(true); drawDiagnostics(); drawLive(true);
       S.unsub = bus.on('state', onState);
       // The hold-time columns tick even between telemetry frames (a hold's wait).
@@ -599,9 +541,11 @@ export function createScriptsTab() {
       S.unsub?.(); S.unsub = null;
       clearInterval(S.timer); S.timer = null;
       clearTimeout(checkTimer);
+      S.rows?.editor.destroy();
+      document.removeEventListener('keydown', onPageKey);
       S.rows = null;
     },
-    /** Unsaved text, so the Config page can warn before leaving. */
+    /** Unsaved text, so the page can warn before leaving. */
     hasUnsaved: anyDirty,
   };
 }

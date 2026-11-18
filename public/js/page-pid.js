@@ -10,7 +10,7 @@ import { fitSidebar } from './sidebar-fit.js';
 import { $, el, icon, fmtValue, fmtRate, fmtCurrent, coilState, shiftGate, toast } from './util.js';
 import {
   svgEl, svgText, renderComponent, renderValve, renderInstrument, renderPipe, renderJunction,
-  tileTraceBox, lineWidth, symbolDefs,
+  tileTraceBox, lineWidth, symbolDefs, fluidColor,
 } from './pid-symbols.js';
 import { WINDOWS, windowChips, tracePath, drawTrace, statusColor, cssVar, windowed } from './spark.js';
 import { attachValveTip } from './valve-tip.js';
@@ -51,23 +51,13 @@ const svg = svgEl('svg', {
 });
 stage.append(svg);
 
-// Fluid colours become CSS variables so tank fills can reference them.
+// Fluid colours become CSS variables so tank fills can reference them. They
+// are `var(--lox)` etc. where a token exists, so they follow the theme.
 for (const [key, f] of Object.entries(P.fluids)) {
-  document.documentElement.style.setProperty(`--fluid-${key}`, f.color);
+  document.documentElement.style.setProperty(`--fluid-${key}`, fluidColor(key, f));
 }
 
-svg.append(svgEl('defs', {},
-  (() => {
-    const grad = svgEl('linearGradient', { id: 'plume-gradient', x1: '0', y1: '0', x2: '0', y2: '1' });
-    grad.append(
-      svgEl('stop', { offset: '0%', 'stop-color': '#fff7ed', 'stop-opacity': '0.95' }),
-      svgEl('stop', { offset: '35%', 'stop-color': '#fb923c', 'stop-opacity': '0.75' }),
-      svgEl('stop', { offset: '100%', 'stop-color': '#ef4444', 'stop-opacity': '0' })
-    );
-    return grad;
-  })(),
-  symbolDefs()
-));
+svg.append(svgEl('defs', {}, symbolDefs()));
 
 const world = svgEl('g', { id: 'pid-world' });
 svg.append(world);
@@ -117,7 +107,7 @@ syncLogos();
 for (const valve of bus.config.valves) {
   if (!valve.pid) continue;
   const group = bus.group(valve.group);
-  const node = renderValve(valve, group?.color || '#64748b');
+  const node = renderValve(valve, group?.color || 'var(--text-muted)');
   // The hover card replaces the symbol's static <title>: it counts how long
   // the valve has been in its position, live, where a <title> is frozen.
   node.querySelector(':scope > title')?.remove();
@@ -326,7 +316,7 @@ function buildToolbar() {
   const tare = levelTareChips();
   stage.append(el('div.pid-toolbar', {},
     // The trend window for every value tile on the drawing and the hover card.
-    el('span.pid-tb-label', { text: 'TREND' }),
+    el('span.pid-tb-label.eyebrow', { text: 'Trend' }),
     windowChips(el, trendSeconds, (s) => {
       trendSeconds = s;
       try { localStorage.setItem('gc4-pid-window', String(s)); } catch { /* ignore */ }
@@ -342,7 +332,7 @@ function buildToolbar() {
     tare.length ? el('span.pid-tb-sep') : null,
     ...tare,
     el('span.pid-tb-sep'),
-    el('button.pid-key-btn#pid-key-btn', {
+    el('button.btn.sm.ghost.pid-key-btn#pid-key-btn', {
       title: 'Show the key: line colours and valve states (K)',
       'aria-expanded': 'false',
       text: 'KEY',
@@ -351,8 +341,9 @@ function buildToolbar() {
     el('span.pid-tb-sep'),
     // Data freshness: when the reading on screen was taken. A frozen drawing
     // and a quiet stand look identical; this is what tells them apart.
+    // The time itself carries the freshness, as text colour -- no status dot.
     el('span.pid-stamp', { title: 'Time of the snapshot on screen' },
-      el('span.pid-stamp-dot#pid-stamp-dot'),
+      el('span.pid-stamp-label.eyebrow', { text: 'Updated' }),
       el('span.pid-stamp-t#pid-stamp-t', { text: '--:--:--.-' })
     )
   ));
@@ -426,7 +417,7 @@ function buildLegend() {
   stage.append(el('div.pid-legend', { hidden: true },
     el('div.lg-row', {},
       Object.entries(P.fluids).map(([key, f]) =>
-        el('span.lg', {}, el('i', { style: { background: f.color } }), f.label || key)
+        el('span.lg', {}, el('i', { style: { background: fluidColor(key, f) } }), f.label || key)
       )
     ),
     el('div.lg-row.lg-states', {},
@@ -455,7 +446,7 @@ function updateStamp() {
   const pad = (n, k = 2) => String(n).padStart(k, '0');
   node.textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${Math.floor(d.getMilliseconds() / 100)}`;
   const age = Date.now() - t;
-  $('#pid-stamp-dot').dataset.state = age < 1500 ? 'live' : age < 5000 ? 'late' : 'stale';
+  node.dataset.state = age < 1500 ? 'live' : age < 5000 ? 'late' : 'stale';
 }
 
 // --------------------------------------------------------- value tile trends --
@@ -499,9 +490,9 @@ function openHoverCard(sensor) {
   if (dragging) return;
   closeHoverCard();
   const group = bus.sensorGroup(sensor.id);
-  const node = el('div.pid-hovercard', { style: { '--group-color': group?.color || '#64748b' } },
+  const node = el('div.pid-hovercard', {},
     el('div.phc-head', {},
-      el('span.phc-eyebrow', {}, el('span.group-swatch'), group?.label || 'Sensor'),
+      el('span.phc-eyebrow', {}, group?.label || 'Sensor'),
       el('span.phc-ch', { text: `ch ${sensor.channel}` })
     ),
     el('div.phc-name', {}, el('span.phc-tag', { text: sensor.id }), sensor.name),
@@ -564,8 +555,8 @@ function updateHoverCard() {
   drawTrace($('#phc-trace'), series, trendSeconds, {
     color: statusColor(status),
     fill: status === 'danger' || status === 'warn',
-    grid: cssVar('--border', '#232326'),
-    axis: cssVar('--text-faint', '#6b6b70'),
+    grid: cssVar('--border'),
+    axis: cssVar('--text-faint'),
   });
 }
 
@@ -738,8 +729,8 @@ function wireSimControls() {
   // first-time operator needs to be told about the grey symbols.
   if (!bus.spectator) {
     const note = 'SIM: hand valves and regulators are live — click them';
-    $('.pid-legend')?.append(el('span.lg.sim-note', {}, el('i.sim-dot'), note));
-    $('.pid-stamp')?.before(el('span.pid-sim-chip', { title: note, text: 'SIM' }), el('span.pid-tb-sep'));
+    $('.pid-legend')?.append(el('span.lg.sim-note', {}, note));
+    $('.pid-stamp')?.before(el('span.chip.info.pid-sim-chip', { title: note, text: 'SIM' }), el('span.pid-tb-sep'));
   }
 }
 
@@ -994,7 +985,10 @@ function updateInstruments() {
     if (surface) {
       const visible = fillH > 2 && fillH < h - 2;
       surface.setAttribute('display', visible ? 'inline' : 'none');
-      if (visible) surface.setAttribute('cy', String(h / 2 - fillH));
+      if (visible) {
+        surface.setAttribute('y1', String(h / 2 - fillH));
+        surface.setAttribute('y2', String(h / 2 - fillH));
+      }
     }
   }
 
@@ -1058,7 +1052,7 @@ function detectJunctions(pipes) {
     const fluid = bus.config.pid.fluids[pipe.fluid];
     pipe.points.forEach(([x, y], i) => {
       const key = `${x},${y}`;
-      if (!seen.has(key)) seen.set(key, { x, y, color: fluid?.color || '#888', ends: 0, pipes: new Set() });
+      if (!seen.has(key)) seen.set(key, { x, y, color: fluidColor(pipe.fluid, fluid), ends: 0, pipes: new Set() });
       const entry = seen.get(key);
       entry.pipes.add(pipe.id);
       entry.ends += (i === 0 || i === pipe.points.length - 1) ? 1 : 2;

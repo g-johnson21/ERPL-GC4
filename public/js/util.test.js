@@ -11,7 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtCurrent, coilState } from './util.js';
+import { fmtCurrent, coilState, fmtCount, fmtBytes } from './util.js';
 
 // --- coil indicator ----------------------------------------------------------
 
@@ -99,4 +99,27 @@ test('a negative reading is shown, not hidden', () => {
   // would disguise an offset worth calibrating out.
   assert.equal(fmtCurrent(-0.0004), '-0.40 mA');
   assert.equal(fmtCurrent(-1.5), '-1.50 A');
+});
+
+// --- header counts -----------------------------------------------------------
+
+test('a count never takes more than 5 characters, so its header slot holds', () => {
+  for (const n of [0, 7, 999, 1000, 9994, 9995, 99949, 99950, 999499, 999500, 9994999, 9995000, 99949999, 99950000, 999e6]) {
+    assert.ok(fmtCount(n).length <= 5, `${n} -> ${fmtCount(n)}`);
+  }
+  assert.equal(fmtCount(999), '999');
+  assert.equal(fmtCount(1234), '1.23k');
+  assert.equal(fmtCount(12345), '12.3k');
+  assert.equal(fmtCount(999499), '999k');
+  assert.equal(fmtCount(999500), '1.00M');
+});
+
+test('a file size never takes more than 8 characters', () => {
+  for (const n of [0, 999, 1000, 1023, 1024, 999 * 1024, 1023 * 1024, 5e6, 99.99 * 2 ** 20, 1023.99 * 2 ** 20, 5e9, 999.99 * 2 ** 30, 5e12]) {
+    assert.ok(fmtBytes(n).length <= 8, `${n} -> ${fmtBytes(n)}`);
+  }
+  assert.equal(fmtBytes(512), '512 B');
+  assert.equal(fmtBytes(1536), '1.5 KB');
+  assert.equal(fmtBytes(5 * 2 ** 20), '5.00 MB');
+  assert.equal(fmtBytes(1023 * 2 ** 20), '1.00 GB');
 });

@@ -50,9 +50,8 @@ updateReadouts();
 
 /**
  * Ordered by sensor group, not by config order, so the LOX channels sit
- * together under one colour and the fuel channels under another. Reading a
- * strip of twenty-two tags is much easier when the eye can start from the
- * colour band rather than from the tag text.
+ * together and the fuel channels together. Each card: name, reading, and
+ * the tag and rate on one faint line.
  */
 function buildReadoutStrip() {
   const host = $('#readout-strip');
@@ -66,13 +65,9 @@ function buildReadoutStrip() {
         id: `rs-${sensor.id}`,
         dataset: { status: 'stale' },
         title: `${sensor.id} — ${sensor.name} · ${group.label}`,
-        style: { padding: '7px 9px', '--group-color': group.color || '#64748b' },
       },
-        el('div.s-top', {},
-          el('span.s-id', { text: sensor.id }),
-          el('span.s-status')
-        ),
-        el('div.s-value', { style: { fontSize: '18px', minHeight: '21px' } },
+        el('span.s-name', { text: sensor.name }),
+        el('div.s-value', {},
           el('span.s-num', {
             id: `rs-v-${sensor.id}`,
             style: { minWidth: `${valueWidthCh(sensor)}ch` },
@@ -80,11 +75,10 @@ function buildReadoutStrip() {
           }),
           el('span.s-units', { text: sensor.units })
         ),
-        // Its own line. Inline with the reading would be tidier, but a strip
-        // card is barely a hundred pixels wide and the rate would be clipped
-        // on every channel — a number you cannot finish reading is worse than
-        // one more short row.
-        el('span.s-rate', { id: `rs-r-${sensor.id}`, dataset: { dir: 'flat' }, text: '' })
+        el('div.s-sub', {},
+          el('span.s-id', { text: sensor.id }),
+          el('span.s-rate', { id: `rs-r-${sensor.id}`, dataset: { dir: 'flat' }, text: '' })
+        )
       ));
     }
   }
@@ -118,7 +112,7 @@ function buildValveGrid() {
   // Any valve pointing at an undefined group still gets rendered.
   for (const v of bus.config.valves) {
     if (!groups.some((g) => g.id === v.group)) {
-      groups.push({ id: v.group, label: v.group || 'Ungrouped', color: '#64748b' });
+      groups.push({ id: v.group, label: v.group || 'Ungrouped' });
     }
   }
 
@@ -128,47 +122,40 @@ function buildValveGrid() {
 
     host.append(
       el('div.group-head', {},
-        el('span.group-swatch', { style: { background: group.color } }),
         group.label,
-        el('span.faint', { style: { textTransform: 'none', letterSpacing: 0 }, text: `${valves.length}` })
+        el('span.group-count', { text: `${valves.length}` })
       ),
       el('div.valve-grid', { style: { '--cols': String(bus.config.ui.gridColumns) } },
-        valves.map((v) => valveButton(v, group))
+        valves.map((v) => valveButton(v))
       )
     );
   }
 }
 
-function valveButton(valve, group) {
+function valveButton(valve) {
   const hazard = valve.type === 'igniter' || valve.momentary;
 
   const btn = el('button.valve-btn', {
     id: `vb-${valve.id}`,
     dataset: { state: 'closed', valveId: valve.id, hazard: String(hazard), bb: 'false' },
-    style: { '--group-color': group.color },
     'aria-label': `${valve.id} — ${valve.name}`,
     onclick: (e) => onValveClick(valve, e),
   },
-    // The NAME leads, on a line of its own, and the tag sits under it beside
-    // the type chip. An operator scanning a wall of eleven cards is looking
-    // for "LOx Tank BB", not for SV-LOXBB; the tag is what they confirm once
-    // they have found it, and what they say on comms.
-    //
-    // The name gets its own full-width line rather than sharing one with the
-    // chip: "SOLENOID" is 60px of a 120px row on a narrow card, which folds
-    // every name of more than about twelve characters.
+    // The NAME leads: an operator scanning a wall of eleven cards is looking
+    // for "LOx Tank BB", not for SV-LOXBB. Then the state, as the one large
+    // thing on the card. Tag and diagnostics share one faint line under it.
     el('div.v-name', { text: valve.name }),
-    el('div.v-top', {},
-      el('span.v-id', { text: valve.id }),
-      el('span.v-type', { text: valve.type })
-    ),
     el('div.v-state', {},
-      el('span.led'),
       el('span', { id: `vs-${valve.id}`, text: '––' })
     ),
-    // Current sense, when the board measures this channel. Hidden until a
-    // reading arrives so valves without a DC channel keep their layout.
-    el('div.v-dc.hidden', { id: `vd-${valve.id}` }),
+    el('div.v-meta', {},
+      el('span.v-id', { text: valve.id }),
+      // Current sense, when the board measures this channel. Hidden until a
+      // reading arrives.
+      el('span.v-dc.hidden', { id: `vd-${valve.id}` }),
+      el('span', { text: `ch ${valve.channel}` }),
+      el('span.v-type', { text: valve.type })
+    ),
     el('span.v-lock.hidden', { id: `vl-${valve.id}`, html: icon('lock', 12) })
   );
   // The hover card, not a `title`: it keeps counting how long the valve has

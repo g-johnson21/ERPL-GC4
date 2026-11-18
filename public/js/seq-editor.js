@@ -95,25 +95,33 @@ export function createSequenceEditor(ctx) {
   const ripple = (seq) => seq.timeMode === 'relative';
   const valveById = (id) => (cfg().valves || []).find((v) => v.id === id);
   const ctrlById = (id) => (cfg().bangbang || []).find((c) => c.id === id);
+  /** Empty a region for a redraw; if focus was inside, the region keeps it (and its gold edge). */
+  const refill = (host) => {
+    const had = host.contains(document.activeElement) && host !== document.activeElement;
+    clear(host);
+    if (had) host.focus({ preventScroll: true });
+  };
 
   // ============================================================== mount ===
 
   function mount(host) {
     ensureSelection();
+    // Each region is its own surface (STYLE_GUIDE §5 Config); tabindex -1 lets a
+    // click anywhere in one take focus, so the region you are working in shows the gold edge.
     root = el('div.sq', {},
-      el('aside.sq-picker'),
+      el('aside.sq-picker.cfg-pane', { tabindex: '-1' }),
       el('section.sq-main', {},
         el('header.sq-head'),
         el('div.sq-toolbar'),
-        el('div.sq-tl', {},
+        el('div.sq-tl', { tabindex: '-1' },
           el('div.sq-gutter'),
           el('div.sq-scroll', {}, el('div.sq-plot'))
         ),
         el('div.sq-split-h', { title: 'Drag to resize the timeline and the script · double-click to reset' }),
         el('div.sq-lower', {},
-          el('div.sq-script'),
+          el('div.sq-script.cfg-pane', { tabindex: '-1' }),
           el('div.sq-split-v', { title: 'Drag to resize the script and the inspector · double-click to reset' }),
-          el('div.sq-inspector')
+          el('div.sq-inspector.cfg-pane.insp', { tabindex: '-1' })
         )
       )
     );
@@ -433,11 +441,12 @@ export function createSequenceEditor(ctx) {
 
   function renderPicker() {
     const host = q('.sq-picker');
-    clear(host);
+    refill(host);
     const draft = cfg();
-    host.append(el('div.sq-picker-head', {},
+    host.append(el('div.cfg-pane-head', {},
       el('span.eyebrow', { text: 'Sequences' }),
-      el('button.icon-sq', { title: 'New sequence', text: '+', onclick: newSequence })
+      el('span.sub', { text: String((draft.autosequences || []).length) }),
+      el('div.end', {}, el('button.icon-sq', { title: 'New sequence', text: '+', onclick: newSequence }))
     ));
     const list = el('div.sq-pick-list');
     // Hidden sequences sink to the bottom; the order among each set is kept.
@@ -450,7 +459,6 @@ export function createSequenceEditor(ctx) {
         title: seq.description || seq.name,
         onclick: () => selectSequence(seq.id),
       },
-        el('span.sq-dot'),
         el('span.sq-pick-name', { text: seq.name || seq.id }),
         isAbort ? el('span.sq-badge.bad', { text: 'ABORT' }) : null,
         seq.hidden ? el('span.sq-pick-hidden', { title: 'Hidden from the sidebar', html: icon('eyeOff', 13) }) : null,
@@ -486,7 +494,6 @@ export function createSequenceEditor(ctx) {
 
     host.append(
       el('div.sq-head-main', {},
-        el('span.sq-dot.lg', { dataset: { style: seq.style || 'normal' } }),
         el('input.sq-name', {
           value: seq.name || '',
           spellcheck: 'false',
@@ -513,6 +520,10 @@ export function createSequenceEditor(ctx) {
       el('div.sq-meta', {},
         meta.map(([n, unit]) => el('span.sq-meta-item', {}, el('b', { text: n }), unit)),
         flags.map((f) => el('span.sq-flag', { text: f })),
+        // The sidebar button's style, as text in its own colour (it was a coloured square).
+        seq.style && seq.style !== 'normal'
+          ? el('span.sq-flag', { dataset: { style: seq.style }, text: (STYLES.find((s) => s.value === seq.style)?.label || seq.style).toUpperCase() })
+          : null,
         isAbortSeq ? el('span.sq-flag.bad', { html: `${icon('warning', 11)} RUNS ON ABORT` }) : null
       )
     );
@@ -698,14 +709,11 @@ export function createSequenceEditor(ctx) {
         row.append(el('span.gut-name', { text: 'Milestones' }));
       } else {
         const obj = lane.kind === 'valve' ? lane.valve : lane.ctrl;
-        const group = lane.kind === 'valve' ? (draft.valveGroups || []).find((g) => g.id === lane.valve?.group) : null;
-        row.style.setProperty('--tick', group?.color || (lane.kind === 'bb' ? 'var(--info)' : 'var(--border-strong)'));
         row.append(
           el('span.gut-grip', {
             title: 'Drag to reorder this lane',
             'aria-label': `Reorder ${obj?.name || lane.id}`,
           }, el('i'), el('i'), el('i')),
-          el('span.gut-tick'),
           el('span.gut-text', {},
             el('span.gut-name', { text: obj?.name || lane.id, title: obj?.name || lane.id }),
             el('span.gut-tag', { text: lane.kind === 'bb' ? `${lane.id} · BANG-BANG` : lane.id })
@@ -976,6 +984,11 @@ export function createSequenceEditor(ctx) {
   }
 
   function wirePlot() {
+    // The plot's handlers cancel pointerdown (so no native focus): put focus on the
+    // timeline by hand, so it shows the gold "you are here" edge while you work in it.
+    q('.sq-tl').addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('input, select, textarea, button')) q('.sq-tl').focus({ preventScroll: true });
+    }, true);
     q('.sq-gutter').addEventListener('pointerdown', (e) => {
       const grip = e.button === 0 && e.target.closest('.gut-grip');
       if (!grip) return;
@@ -1288,15 +1301,15 @@ export function createSequenceEditor(ctx) {
 
   function renderScript() {
     const host = q('.sq-script');
-    clear(host);
+    refill(host);
     const seq = cur();
     const draft = cfg();
     const warnings = M.lint(seq, draft);
     const steps = M.ordered(seq);
 
-    host.append(el('div.panel-head', {},
+    host.append(el('div.cfg-pane-head', {},
       el('span.eyebrow', { text: 'Script' }),
-      el('span.panel-sub', { text: 'what runs, in order' })
+      el('span.sub', { text: 'what runs, in order' })
     ));
 
     if (!steps.length) {
@@ -1432,7 +1445,7 @@ export function createSequenceEditor(ctx) {
   function renderInspector() {
     stopKeyCapture?.();
     const host = q('.sq-inspector');
-    clear(host);
+    refill(host);
     const seq = cur();
     const nConds = (seq.abortConditions || []).length;
     const tabs = [
