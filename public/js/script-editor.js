@@ -27,6 +27,7 @@
  * script-scroll.js, script-undo.js and scripts-model.js (all unit-tested).
  */
 import { el, icon } from './util.js';
+import { tabZoom, cssRect } from './tab-zoom.js';
 import { indentEdit, newlineEdit, backspaceEdit, highlightLine } from './scripts-model.js';
 import {
   foldView, applyViewEdit, lineToViewRow, viewRowStart, rowOfOffset, insertCellMarker, remapOffset, viewToFullOffset,
@@ -91,7 +92,7 @@ export function createScriptEditor({ onChange, onSave, getCompletionContext }) {
   function measureMetrics() {
     const lh = parseFloat(getComputedStyle(ta).lineHeight);
     if (lh > 0) S.lineH = lh;
-    const w = measure.getBoundingClientRect().width / 40;
+    const w = cssRect(measure).width / 40;
     if (w > 0) S.charW = w;
   }
 
@@ -279,7 +280,7 @@ export function createScriptEditor({ onChange, onSave, getCompletionContext }) {
 
   /** Where the caret is on screen, for the popup. */
   function caretXY() {
-    const r = ta.getBoundingClientRect();
+    const r = cssRect(ta);
     const lineBegin = ta.value.lastIndexOf('\n', ta.selectionEnd - 1) + 1;
     let col = 0;
     for (const ch of ta.value.slice(lineBegin, ta.selectionEnd)) col += ch === '\t' ? 4 - (col % 4) : 1;
@@ -295,12 +296,12 @@ export function createScriptEditor({ onChange, onSave, getCompletionContext }) {
     const p = S.pop;
     if (!p) return;
     const { x, yTop, yBottom } = caretXY();
-    const r = ta.getBoundingClientRect();
+    const r = cssRect(ta), z = tabZoom();
     if (yBottom < r.top || yTop > r.bottom) { closePopup(); return; }       // the caret scrolled out of view
     const h = Math.min(POPUP_MAX_PX, p.list.scrollHeight + 2);
-    const below = window.innerHeight - yBottom;
+    const below = window.innerHeight / z - yBottom;
     p.el.style.maxHeight = `${POPUP_MAX_PX}px`;
-    p.el.style.left = `${Math.max(4, Math.min(x, window.innerWidth - p.el.offsetWidth - 8))}px`;
+    p.el.style.left = `${Math.max(4, Math.min(x, window.innerWidth / z - p.el.offsetWidth - 8))}px`;
     p.el.style.top = below >= h + 8 || below >= yTop ? `${yBottom + 2}px` : `${Math.max(4, yTop - h - 2)}px`;
   }
 

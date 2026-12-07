@@ -40,12 +40,26 @@ function strayEnergizing(h, t0) {
   return h.mon.events.filter((e) => e.t > t0 && !named.has(e.id) && e.state === energizedState(byId.get(e.id)));
 }
 
+/**
+ * The drill plant is unpressurized, so a hot-fire gate on a real pressure (MOE's MFV waits for
+ * LOX-ENGINE-PT > 50) can never pass there and the sequence aborts itself at the gate. These drills
+ * test ABORT at a moment in the burn, not the gate, so the config copy caps such thresholds at 5.
+ */
+export function relaxHotfireGates(raw, hotfireId) {
+  const seq = raw.autosequences.find((q) => q.id === hotfireId);
+  for (const step of seq?.steps ?? []) {
+    for (const c of step.gate?.conditions ?? []) {
+      if ((c.op === '>' || c.op === '>=') && c.value > 5) c.value = 5;
+    }
+  }
+}
+
 export function defineHotfireAbortDrills(test, standName) {
   const label = standName.toUpperCase();
   const profile = STANDS[standName];
   PHASES[standName].forEach((phase, i) => {
     test(`drill 7${'abc'[i]} [${label}]: ABORT ${phase.name} (hot fire t=${phase.t}s) -> the abort sequence runs, nothing from the hot fire runs after it, clearing leaves the stand disarmed and de-energized`, opts, async (t) => {
-      const h = await startDrillStack(t, { stand: standName });
+      const h = await startDrillStack(t, { stand: standName, mutate: (raw) => relaxHotfireGates(raw, profile.hotfire) });
       const { plant, mon, cfg } = h;
       await h.arm();
       await h.startRegulators();

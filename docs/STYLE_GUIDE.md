@@ -100,25 +100,113 @@ and ABORT. Never on in-page cards or panels.
 
 ## 5. Components
 
-- **Header (48px), one integrated band.** Slate plate (`--hdr-plate`) holding the logo and
-  the page tabs as full-height slanted segments split by thin `--hdr-line` diagonals; the
+- **Header (48px), one integrated band.** Brand plate (`--hdr-brand`, the top layer) overlapping a slate
+  plate (`--hdr-plate`) that holds the page tabs as full-height slanted segments split by thin `--hdr-line` diagonals; the
   active tab is filled with the page tone, gold along its top, and drops into the page. The
   plate breaks on the same slant into a recessed well (`--bg`) holding the readouts
-  (eyebrow over value, state colour as text). The STATE block closes the well: slate when
+  (eyebrow over value, state colour as text), split by 1px seams on the same slope as the
+  tabs' (never vertical hairlines); the LOG tray's plates lean on it too. The STATE block closes the well: slate when
   safe, solid `--danger` when armed, with ARM/DISARM as raised plates (`--hdr-raise`). The
+  ALERTS card sits immediately left of STATE (see below). The
   plate resumes with the clock and the icon buttons in equal slanted segments. One slope
   everywhere (`--slope`). Every live number sits in a fixed `ch`-width slot with tabular
   numerals, so nothing shifts as it grows.
+- **Alerts card (header, replaces the old bottom tray).** A `--hdr-plate` segment entered on
+  the well's slant, running on under STATE. "Alerts" eyebrow over two indicators: a solid
+  triangle in `--warn` counting minor alerts, a solid diamond in `--danger` counting major
+  ones (shape as well as colour), each with its count to the right in a 2ch slot. At zero
+  both are `--text-faint` with the shape at 45%. While an un-muted, undismissed major is
+  active the diamond flashes hard on/off (solid `--danger` plate, white glyph; held solid
+  under `prefers-reduced-motion`) — the one animation allowed here, because the stand is
+  moving. Muted: a speaker-slash glyph and MUTED in the eyebrow; counts stay. Alerts off in
+  config: "· OFF" and the indicators at half opacity. Hover (with a short close delay),
+  focus or tap opens a popover hung from the body under the header (`--surface`,
+  `--radius-lg`, `--shadow-lg`) listing that level's rows (tag, name/message, value, bound,
+  age, ✕) tinted in the state colour; dismissed rows stay listed at 45% opacity. MUTE ALL /
+  UNMUTE (operators only) and SHOW ALL sit in its footer. Never gold: gold is focus only.
+- **Warnings terminal (P&ID sidebar).** Takes the event log's slot on the P&ID only (the
+  Overview keeps its log). Section eyebrow "Warnings", MUTED / OFF beside it, and the card's
+  triangle and diamond counts at the right. Below, a `--bg` well with a `--border` hairline
+  (the log's) lists every active alert, majors first then oldest: the popover's rows, folded
+  onto three lines (shape, tag, value, ✕ / name or message / bound, age), tinted in the state
+  colour, dismissed at 45%. Empty: a faint "No active warnings". MUTE ALL / UNMUTE and SHOW
+  ALL sit under the well, the same actions as the popover's. Grows to fill the column and
+  scrolls inside itself. Never gold except focus.
 - **Buttons.** Neutral: `--surface-2` fill, `--border-strong` edge, `--text`. Primary
   actions are neutral too; only destructive/abort buttons carry `--danger`.
 - **Graph (Data page).** No card: a plot sits on the page under its group heading,
   separated by space. Title row: line swatch, name, faint tag, live value + unit right.
   Thin line in the channel's chosen colour (default `--trace`; presets `--series-2…6` or a
-  custom hex, set in Customize), 2–3 faint y-axis values on the left, a `--border`
-  baseline. No grid, no fill. Warn/danger recolour the line and value. Min/max in tooltip.
+  custom hex, set in Customize). The plot (`spark.js` `drawTraces`): no grid behind the
+  trace. 2–4 value labels at round values (1/2/2.5/5 steps, by height), right-aligned in a
+  left gutter (9px `--text-faint`, gutter in 8px steps so the trace never twitches); time
+  labels counted back from now (≤ 5 per window: 2s, 10s, 15s, 30s, 1m), "−20s … now", in
+  an 11px strip under plots ≥ 60px tall; `--border-strong` axis lines along the bottom
+  and the value gutter. Hairlines snap to device pixels at any devicePixelRatio and tab zoom. No fill.
+  Warn/danger recolour the line and value. Min/max in tooltip. Telemetry rows and compact
+  lines stay bare sparklines.
+  **Bang-bang deadband:** while a loop is enabled (a bang-bang controller on its DAQ PT or
+  its board PT, or the GN2 loop), that PT's plot shades setpoint ± deadband (the applied
+  values, not unsaved edits) at 10% `--info` with 60% hairline edges, and the y-range takes
+  the band in. A combined graph whose lines carry different bands shades each in its line
+  colour; a PT watched by two enabled loops gets none. Never gold.
+  Combined graphs (drag one plot onto another in Customize, or **+**): the title row
+  becomes a legend, one entry per channel with its own colour; same units share the left
+  axis, a second unit gets the right axis. Uncoloured channels auto-take distinct series.
 - **Control card.** Name, then the state as one large unambiguous control (OPEN in `--ok`
   tint, CLOSED neutral). Tag and diagnostics (current draw, channel) in one faint line.
 - **Section label.** Eyebrow + count; no coloured squares or left accent bars.
+- **Overview (index.html).** Nothing scrolls: five columns laid out for a 1920 x 1032
+  content area and zoomed as one to the window (like the sidebar's fit); only the logs and
+  the timer list scroll inside themselves. Left to right: OP rail | VALVES + SENSORS |
+  timers, then the event log, notifications and the PANDA tap | bang-bang | ABORT, then
+  sequences, then system status. Columns are split by `--border` hairlines, no cards. OP rail: circles joined by 8px
+  bars, centre to centre; complete = solid `--text` circle and filled bar; in progress =
+  enlarged `--gold` ring (gold = "where you are"); not started = `--text` outline, bar
+  outline in `--border-strong`; the OPs share the rail's full height (bars stretch), and only
+  shrink, then scroll, when there are too many; the gear toggles
+  configure mode (inline names, +/−). Tables: eyebrow heads, group sub-header rows, 22px
+  rows on `--border` lines, no zebra, values in a fixed `valueWidthCh` slot with tabular
+  numerals. Valve row: 4 x 14 colour tag (the valve's `color`, `--idle` when unset) and
+  channel, name, tag, energized, current, then the state as the click-to-command control
+  at the end (CLOSED neutral, OPEN `--ok` tint, bang-bang `--warn`). Sensors flow into two
+  side-by-side tables split at a group boundary; status words in their state colour.
+- **Timers & leak checks** (`timers.js`). Overview: a section at the top of the log column
+  (top, so the presets never move), "Timers · n" eyebrow with a + (same as T). Under it a
+  "Leak check" eyebrow and one `.btn.sm` per `ui.leakChecks` preset (label only, hidden when
+  its PT is not in the config); one click starts a stopwatch on that PT. Cards stack below;
+  past four they scroll inside the list and the event log gives up the height. Every other
+  page: the same cards (same localStorage list) in a floating, draggable dock whose grip is
+  a header plate (`--hdr-plate` on `--hdr-line`, eyebrow text). Card: a `--surface-2` plate
+  on a `--border-strong` hairline, like an alert row; name 600, face 24px 600 tabular, PT
+  line (tag 700, start → now) and Δ / rate in its direction colour (fall `--warn`, rise
+  `--info`, flat `--ok`). Paused: face `--text-faint`. Expired countdown: the minor alert's
+  warn tint and a warn face. Shadow only on the floating dock. ✕ deletes at once, no confirm.
+- **Notifications log** (Overview). A short log (96px) under the event log: time, the
+  kind's shape, the message, error text in `--danger` and warn in `--warn`. On the Overview
+  every toast lands here instead of floating; errors also flash in the stack for 2.5s, since
+  an error nearly always answers the click the operator just made. CLEAR empties it.
+- **Toasts** (every other page). Bottom-left, stacked upwards, click-through
+  (`pointer-events: none`) so a toast never takes a control's click. Each is a header plate
+  (`--hdr-plate`, `--hdr-line` edge, `--shadow-lg`) with the alerts' shapes in front:
+  diamond `--danger` error, triangle `--warn` warn, circle `--ok` ok, bar `--info` info;
+  error and warn also tint the plate. No slide-in; they fade out.
+- **Bang-bang card** (Overview and the sidebar). No box: cards are split by a hairline.
+  Name `--fs-lg` 600 with BUS and TARE right; the board's pressure is the hero (30px, 600,
+  fixed slot) with the loop state as a word in its state colour; every setting in one
+  three-column grid of eyebrow-labelled boxes, the abort threshold shown read-only; then
+  the checks, pending status + PUSH CONFIG, the enable switch, VENT / ABORT SIDE. Never
+  folded on the Overview, where it is drawn a size up (42px hero, larger boxes and buttons)
+  to use the column's height; the sidebar keeps its collapse. The GN2 card (`gn2-card.js`)
+  is the same card: GROUND in the BUS slot, a PT row under the hero, the overpressure close
+  in the abort slot, and APPLY where PUSH CONFIG sits.
+- **COPV Press and GOX purge windows.** Floating windows (`.press-win`): a drag grip (title,
+  step count, ⚙ ✕) over a body that *is* a bang-bang card (`.bb-card`, built with
+  `bbField` from `gn2-card.js`). Same order: hero reading with the state word, the
+  cross-check line, the track, the eyebrow grid (a faint `.bb-f-sub` note under a field
+  where it has live time left), then the status line with the primary action
+  (Proceed / Start / Turn On) right where PUSH CONFIG sits, then STOP / VENT in the
+  overrides row.
 - **Config.** Each region is its own surface: list pane `--surface`, editing canvas `--bg`
   with a `--border-strong` frame, inspector `--surface-2`, each with a 32px header band
   (`--surface-3`, eyebrow title). The region you are typing in gets the gold focus edge.

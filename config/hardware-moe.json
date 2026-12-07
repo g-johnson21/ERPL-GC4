@@ -174,18 +174,18 @@
       "pt9": "LOX-FILL-PT",
       "pt10": "FUEL-FILL-PT",
       "pt11": "GSE-MUSCLE-PT",
-      "tc0": "PT1",
-      "tc1": "PT2",
-      "tc2": "PT3",
-      "tc3": "PT4",
-      "tc4": "PT6",
-      "tc5": "PT5",
-      "tc6": "PT7",
+      "tc1": "PT1",
+      "tc2": "PT2",
+      "tc3": "PT3",
+      "tc4": "PT4",
+      "tc6": "PT5",
       "lc0": "LC1",
       "lc1": "LC2",
       "lc2": "LC3",
       "pt15": "MOE-CHAMBER",
-      "tc7": "LOX-INJECTOR-TC"
+      "tc7": "PT7",
+      "tc5": "PT6",
+      "tc0": "LOX-INJECTOR-TC"
     }
   },
   "panda": {

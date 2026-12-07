@@ -29,7 +29,7 @@
     "pages": [
       {
         "id": "grid",
-        "label": "Control Grid",
+        "label": "Overview",
         "href": "/index.html",
         "icon": "grid"
       },
@@ -53,10 +53,27 @@
       }
     ],
     "tankLevel": {
-      "enabled": true,
+      "enabled": false,
       "heightIn": 48,
       "smoothingSeconds": 5
     },
+    "leakChecks": [
+      {
+        "label": "FUEL",
+        "name": "Fuel side leak check",
+        "sensor": "PT12"
+      },
+      {
+        "label": "LOX",
+        "name": "LOX side leak check",
+        "sensor": "PT2"
+      },
+      {
+        "label": "GN2 BUS",
+        "name": "Muscle bus leak check",
+        "sensor": "PT31"
+      }
+    ],
     "requireShiftToActuate": false
   },
   "telemetry": {
@@ -3041,5 +3058,18 @@
     "enabled": true,
     "sound": true,
     "valves": []
-  }
+  },
+  "ops": [
+    "OP10",
+    "OP20",
+    "OP30",
+    "OP40",
+    "OP50",
+    "OP60",
+    "OP70",
+    "OP80",
+    "OP90",
+    "OP100",
+    "OP110"
+  ]
 }

@@ -11,6 +11,7 @@
  * the spike. A 30 ms pressure transient is exactly the thing an operator is
  * looking at a trend to catch, and a stride of 12 samples steps right over it.
  */
+import { tabZoom } from './tab-zoom.js';
 
 /** The time-window chips offered wherever a trace can be re-scaled. */
 export const WINDOWS = [
@@ -136,9 +137,16 @@ export function tracePath(series, seconds, w, h, x = 0, y = 0, now = Date.now())
  *   fill    true to tint under the trace (reserved for out-of-limit channels)
  *   grid    colour for a single dashed midline, or null for none
  *   axis    colour for right-edge min/max labels, or null for none
- *   yAxis   colour for sparse left-edge labels (top / mid / bottom of the
- *           range; two on a short trace, none on a tiny one), or null
+ *   yAxis   colour for left-gutter value labels at round values (2–4 by
+ *           height, none on a tiny trace), or null
+ *   gridlines colour for faint gridlines at those values and at round times
+ *           back from now, or null
+ *   timeAxis true to label the time gridlines ("−20s" … "now") in a strip
+ *           under the plot, on traces tall enough to spare it
  *   baseline colour for a hairline along the bottom of the plot, or null
+ *   bands   [{ lo, hi, color, unit? }] shaded value ranges behind the trace
+ *           (a bang-bang deadband), with hairline edges; the y-range always
+ *           takes them in
  *   markers [{ t, color, label?, dashed? }] vertical lines at absolute times,
  *           drawn behind the trace (valve actuations on the Data page)
  *   cursor  { t } an absolute time to mark with a hairline and a dot on the
@@ -147,84 +155,198 @@ export function tracePath(series, seconds, w, h, x = 0, y = 0, now = Date.now())
  * Returns the sample under the cursor, or null.
  */
 export function drawTrace(canvas, series, seconds, options = {}) {
-  if (!canvas || !canvas.isConnected) return;
-  const dpr = window.devicePixelRatio || 1;
+  return drawTraces(canvas, [{ series, color: options.color }], seconds, options)?.[0] ?? null;
+}
+
+/**
+ * Round values for gridlines between `lo` and `hi`: the finest 1/2/2.5/5
+ * step that puts at most `max` of them inside the range.
+ */
+export function niceTicks(lo, hi, max = 3) {
+  const span = hi - lo;
+  if (!(span > 0) || max < 1) return { step: 0, ticks: [] };
+  const mag = 10 ** Math.floor(Math.log10(span / max));
+  for (const m of [1, 2, 2.5, 5, 10, 20, 25, 50]) {
+    const step = m * mag;
+    const first = Math.ceil(lo / step - 1e-9);
+    const last = Math.floor(hi / step + 1e-9);
+    if (last - first + 1 <= max) {
+      const ticks = [];
+      // Multiplied out rather than accumulated, so 0.1 steps do not drift.
+      for (let i = first; i <= last; i++) ticks.push(+(i * step).toPrecision(12));
+      return { step, ticks };
+    }
+  }
+  return { step: 0, ticks: [] };
+}
+
+/** Time gridlines for a window: seconds back from now, at most five divisions. */
+export function timeStep(seconds) {
+  return [1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => seconds / s <= 5) ?? seconds;
+}
+
+/** "−20s", "−2m", "now". */
+export function fmtAgo(s) {
+  if (s <= 0) return 'now';
+  return s >= 60 && s % 60 === 0 ? `−${s / 60}m` : `−${s}s`;
+}
+
+/**
+ * Several traces overlaid on one canvas — a combined graph. Each line is
+ * { series, color, unit }. Lines with the same unit share one vertical range,
+ * so they can be compared by eye; a second unit gets a range of its own with
+ * its labels on the right edge (left: the first unit's). Labels carry their
+ * unit when there is more than one. Lines of a third or later unit are scaled
+ * to their own range with no labels: their values are in the legend and the
+ * hover readout. Gridlines follow the first unit.
+ *
+ * Takes drawTrace's options (`color` aside). Returns, under a cursor, the
+ * sample nearest it on each line (null where a line has none); else null.
+ */
+export function drawTraces(canvas, lines, seconds, options = {}) {
+  if (!canvas || !canvas.isConnected) return null;
+  // Device px per CSS px, the tab's own zoom included: the backing store has
+  // to match what reaches the screen or every hairline smears over two pixels.
+  const k = (window.devicePixelRatio || 1) * tabZoom();
   const w = canvas.clientWidth, h = canvas.clientHeight;
-  if (!w || !h) return;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+  if (!w || !h) return null;
+  if (canvas.width !== Math.round(w * k) || canvas.height !== Math.round(h * k)) {
+    canvas.width = Math.round(w * k);
+    canvas.height = Math.round(h * k);
   }
   const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.clearRect(0, 0, w, h);
+
+  // Hairlines: a whole number of device pixels, centred on one.
+  const lw = Math.max(1, Math.round(k));
+  const crisp = (v) => (Math.round(v * k - lw / 2) + lw / 2) / k;
+  const hline = (x0, x1, y) => { ctx.beginPath(); ctx.moveTo(x0, crisp(y)); ctx.lineTo(x1, crisp(y)); ctx.stroke(); };
+  const vline = (x, y0, y1) => { ctx.beginPath(); ctx.moveTo(crisp(x), y0); ctx.lineTo(crisp(x), y1); ctx.stroke(); };
+  ctx.lineWidth = lw / k;
+
+  // The time labels take a strip under the plot, only where the plot can spare it.
+  const strip = options.timeAxis && h >= 60 ? 11 : 0;
+  const ph = h - strip;
 
   if (options.grid) {
     ctx.strokeStyle = options.grid;
-    ctx.lineWidth = 1;
     ctx.setLineDash([2, 3]);
-    ctx.beginPath();
-    ctx.moveTo(0, Math.round(h / 2) + 0.5);
-    ctx.lineTo(w, Math.round(h / 2) + 0.5);
-    ctx.stroke();
+    hline(0, w, ph / 2);
     ctx.setLineDash([]);
   }
 
-  // With an axis, the trace gives up a gutter for the labels rather than
-  // having them printed over its samples. The left gutter is sized from the
-  // labels in steps of 8px, so the trace does not twitch as digits change.
   const now = Date.now();
   const t0 = now - seconds * 1000;
   const font = `9px ${cssVar('--font', 'sans-serif')}`;
-  const win = windowed(series, seconds, w, now);
-  const range = win && yRange(win.lo, win.hi);
-  const ticks = options.yAxis && range ? (h >= 44 ? 3 : h >= 24 ? 2 : 0) : 0;
-  const labels = [];
-  for (let i = 0; i < ticks; i++) labels.push(fmtAxis(range.hi - ((range.hi - range.lo) * i) / (ticks - 1)));
-  let ox = 0;
-  if (labels.length) {
-    ctx.font = font;
-    ox = Math.ceil((Math.max(...labels.map((l) => ctx.measureText(l).width)) + 5) / 8) * 8;
+
+  // One window per line, one range per unit; a band widens its unit's range
+  // so the shading is on the plot whenever the band is.
+  const wins = lines.map((l) => windowed(l.series, seconds, w, now));
+  const ranges = new Map();
+  lines.forEach((l, i) => {
+    const win = wins[i];
+    if (!win) return;
+    const u = l.unit ?? '';
+    const r = ranges.get(u);
+    if (r) { r.lo = Math.min(r.lo, win.lo); r.hi = Math.max(r.hi, win.hi); } else ranges.set(u, { lo: win.lo, hi: win.hi });
+  });
+  const bands = (options.bands || []).filter((b) => ranges.has(b.unit ?? lines[0]?.unit ?? ''));
+  for (const b of bands) {
+    const r = ranges.get(b.unit ?? lines[0]?.unit ?? '');
+    r.lo = Math.min(r.lo, b.lo); r.hi = Math.max(r.hi, b.hi);
   }
+  for (const [u, r] of ranges) ranges.set(u, yRange(r.lo, r.hi));
+  const units = [...ranges.keys()];
+  const mixed = units.length > 1;
+  const yIn = (r) => (v) => ph - ((v - r.lo) / (r.hi - r.lo || 1)) * ph;
+
+  // Value labels sit in gutters, right-aligned against the gridline they
+  // name. A gutter is sized from its labels in steps of 8px, so the trace
+  // does not twitch as digits change.
+  const nTicks = options.yAxis && units.length ? (ph >= 100 ? 4 : ph >= 44 ? 3 : ph >= 24 ? 2 : 0) : 0;
+  const ticksFor = (u) => {
+    if (!nTicks || u === undefined) return [];
+    const r = ranges.get(u);
+    const { step, ticks } = niceTicks(r.lo, r.hi, nTicks);
+    const dp = Math.min(3, decimals(step));
+    const y = yIn(r);
+    return ticks.map((v, i) => ({ v, y: y(v), text: v.toFixed(dp) + (mixed && i === ticks.length - 1 && u ? ` ${u}` : '') }));
+  };
+  const left = ticksFor(units[0]);
+  const right = mixed ? ticksFor(units[1]) : [];
+  ctx.font = font;
+  const gutter = (ts) => (ts.length ? Math.ceil((Math.max(...ts.map((t) => ctx.measureText(t.text).width)) + 6) / 8) * 8 : 0);
+  const ox = gutter(left);
+  const rg = gutter(right);
   canvas.plotLeft = ox;
-  const pw = Math.max(10, (options.axis ? w - 34 : w) - ox);
+  canvas.plotRight = rg;
+  const pw = Math.max(10, (options.axis ? w - 34 : w) - ox - rg);
   const tx = (t) => ox + ((t - t0) / (seconds * 1000)) * pw;
 
+  if (options.gridlines) {
+    ctx.strokeStyle = options.gridlines;
+    // A gridline on the baseline would only thicken it.
+    for (const t of left) if (t.y < ph - 2) hline(ox, ox + pw, t.y);
+    const ts = timeStep(seconds);
+    for (let s = ts; s < seconds; s += ts) vline(tx(now - s * 1000), 0, ph);
+  }
+  if (strip) {
+    ctx.fillStyle = options.yAxis || options.gridlines || cssVar('--text-faint');
+    ctx.font = font;
+    ctx.textBaseline = 'bottom';
+    const ts = timeStep(seconds);
+    for (let s = 0; s <= seconds; s += ts) {
+      ctx.textAlign = s === 0 ? 'right' : s === seconds ? 'left' : 'center';
+      ctx.fillText(fmtAgo(s), tx(now - s * 1000), h);
+    }
+  }
   if (options.baseline) {
     ctx.strokeStyle = options.baseline;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(ox, h - 0.5);
-    ctx.lineTo(ox + pw, h - 0.5);
-    ctx.stroke();
+    hline(ox, ox + pw, ph - lw / k / 2);
+    // The vertical axis, along the value gutter (and the right one, if two units share the plot).
+    if (ox) vline(ox, 0, ph);
+    if (rg) vline(ox + pw, 0, ph);
   }
-  if (labels.length) {
+  const drawLabels = (ts, x, align) => {
     ctx.fillStyle = options.yAxis;
-    ctx.textAlign = 'left';
-    labels.forEach((l, i) => {
-      ctx.textBaseline = i === 0 ? 'top' : i === labels.length - 1 ? 'bottom' : 'middle';
-      ctx.fillText(l, 0, i === 0 ? 0 : i === labels.length - 1 ? h - 1 : h / 2);
-    });
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    // Kept inside the plot: a gridline at the very top labels just under it.
+    for (const t of ts) ctx.fillText(t.text, x, Math.min(ph - 5, Math.max(5, t.y)));
+  };
+  drawLabels(left, ox - 4, 'right');
+  drawLabels(right, w - rg + 4, 'left');
+
+  // Bands behind everything that is data: a faint fill and hairline edges.
+  for (const b of bands) {
+    const y = yIn(ranges.get(b.unit ?? lines[0]?.unit ?? ''));
+    const yTop = Math.max(0, y(b.hi)), yBot = Math.min(ph, y(b.lo));
+    if (yBot <= yTop) continue;
+    ctx.fillStyle = b.color;
+    ctx.globalAlpha = 0.1;
+    ctx.fillRect(ox, yTop, pw, yBot - yTop);
+    ctx.globalAlpha = 0.6;
+    ctx.strokeStyle = b.color;
+    if (y(b.hi) >= 0) hline(ox, ox + pw, y(b.hi));
+    if (y(b.lo) <= ph) hline(ox, ox + pw, y(b.lo));
+    ctx.globalAlpha = 1;
   }
 
   // Markers go down before the early return: a valve that cycled on a
   // channel with no data yet is still worth seeing on it.
   if (options.markers?.length) {
-    ctx.lineWidth = 1;
     ctx.font = font;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
     for (const m of options.markers) {
-      const x = Math.round(tx(m.t)) + 0.5;
+      const x = tx(m.t);
       if (x < ox || x > ox + pw) continue;
       ctx.strokeStyle = withAlpha(m.color, 0.75);
       ctx.setLineDash(m.dashed ? [3, 2] : []);
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
+      vline(x, 0, ph);
       // A label on a trace too short to hold one would only cover it.
-      if (m.label && h >= 24) {
+      if (m.label && ph >= 24) {
         ctx.fillStyle = m.color;
         ctx.fillText(m.label, Math.min(x + 2, ox + pw - ctx.measureText(m.label).width), 1);
       }
@@ -232,61 +354,72 @@ export function drawTrace(canvas, series, seconds, options = {}) {
     ctx.setLineDash([]);
   }
 
-  if (!win) return null;
-  const { lo, hi } = range;
-  const span = hi - lo || 1;
+  if (!ranges.size) return null;
   const px = (p) => ox + Math.max(0, p[0]) * pw;
-  const py = (p) => h - ((p[1] - lo) / span) * h;
-  const color = options.color || cssVar('--trace');
+  const yOf = (l) => yIn(ranges.get(l.unit ?? ''));
 
-  if (options.fill) {
+  lines.forEach((l, i) => {
+    const win = wins[i];
+    if (!win) return;
+    const y = yOf(l);
+    const color = l.color || cssVar('--trace');
+    if (options.fill) {
+      ctx.beginPath();
+      ctx.moveTo(px(win.pts[0]), y(win.pts[0][1]));
+      for (const p of win.pts) ctx.lineTo(px(p), y(p[1]));
+      ctx.lineTo(px(win.pts[win.pts.length - 1]), ph);
+      ctx.lineTo(px(win.pts[0]), ph);
+      ctx.closePath();
+      const g = ctx.createLinearGradient(0, 0, 0, ph);
+      g.addColorStop(0, withAlpha(color, 0.22));
+      g.addColorStop(1, withAlpha(color, 0));
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
     ctx.beginPath();
-    ctx.moveTo(px(win.pts[0]), py(win.pts[0]));
-    for (const p of win.pts) ctx.lineTo(px(p), py(p));
-    ctx.lineTo(px(win.pts[win.pts.length - 1]), h);
-    ctx.lineTo(px(win.pts[0]), h);
-    ctx.closePath();
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, withAlpha(color, 0.22));
-    g.addColorStop(1, withAlpha(color, 0));
-    ctx.fillStyle = g;
-    ctx.fill();
-  }
-
-  ctx.beginPath();
-  ctx.moveTo(px(win.pts[0]), py(win.pts[0]));
-  for (const p of win.pts) ctx.lineTo(px(p), py(p));
-  ctx.strokeStyle = color;
-  ctx.lineWidth = options.lineWidth ?? 1;
-  ctx.lineJoin = 'round';
-  ctx.stroke();
+    ctx.moveTo(px(win.pts[0]), y(win.pts[0][1]));
+    for (const p of win.pts) ctx.lineTo(px(p), y(p[1]));
+    ctx.strokeStyle = color;
+    ctx.lineWidth = options.lineWidth ?? 1;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  });
+  ctx.lineWidth = lw / k;
 
   if (options.axis) {
+    const { lo, hi } = ranges.get(units[0]);
     ctx.font = font;
     ctx.fillStyle = options.axis;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
     ctx.fillText(fmtAxis(hi), w, 1);
     ctx.textBaseline = 'bottom';
-    ctx.fillText(fmtAxis(lo), w, h - 1);
+    ctx.fillText(fmtAxis(lo), w, ph - 1);
   }
 
   if (!options.cursor) return null;
-  const s = sampleAt(series, options.cursor.t);
-  if (!s || s.t < t0) return null;
-  const cx = Math.round(Math.max(ox, tx(s.t))) + 0.5;
-  const cy = h - ((s.v - lo) / span) * h;
-  ctx.strokeStyle = options.cursor.color || withAlpha(color, 0.5);
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(cx, 0);
-  ctx.lineTo(cx, h);
-  ctx.stroke();
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(cx, Math.min(h - 2, Math.max(2, cy)), 2.5, 0, Math.PI * 2);
-  ctx.fill();
-  return s;
+  const samples = lines.map((l, i) => {
+    const s = wins[i] && sampleAt(l.series, options.cursor.t);
+    return s && s.t >= t0 ? s : null;
+  });
+  const first = samples.find(Boolean);
+  if (!first) return samples;
+  ctx.strokeStyle = options.cursor.color || withAlpha(lines[0].color || cssVar('--trace'), 0.5);
+  vline(Math.max(ox, tx(first.t)), 0, ph);
+  samples.forEach((s, i) => {
+    if (!s) return;
+    ctx.fillStyle = lines[i].color || cssVar('--trace');
+    ctx.beginPath();
+    ctx.arc(crisp(Math.max(ox, tx(s.t))), Math.min(ph - 2, Math.max(2, yOf(lines[i])(s.v))), 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  return samples;
+}
+
+/** Decimal places a tick step needs: 0.25 → 2, 5 → 0. */
+function decimals(step) {
+  const s = String(+step.toPrecision(6));
+  return s.includes('e-') ? 3 : s.includes('.') ? s.split('.')[1].length : 0;
 }
 
 function fmtAxis(v) {

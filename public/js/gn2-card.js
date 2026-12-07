@@ -16,26 +16,26 @@
 import { bus } from './bus.js';
 import { $, el, fmtValue, shiftGate, toast, valueWidthCh } from './util.js';
 
+// One grid, in the board cards' order: setpoint, band, the trip, then the timing.
+// `limit` names the server's per-field min/max (setpointMin/setpointMax, ...).
 const FIELDS = [
-  { key: 'setpoint', label: 'Setpoint (psi)', step: 'setpointStep' },
-  { key: 'deadband', label: 'Deadband ±', step: 1 },
-];
-const LIMITS = [
+  { key: 'setpoint', label: 'Setpoint · psi', step: 'setpointStep', limit: 'setpoint' },
+  { key: 'deadband', label: 'Deadband ±', step: 1, limit: 'deadband' },
   {
-    key: 'maxOpenMs', label: 'Max pulse (ms)', min: 0, max: 60000, step: 50,
-    title: 'Longest single opening of the bang-bang solenoid. After a close on this cap\n'
-         + 'it reopens only once the pressure is below the bottom of the band. 0 = no cap.',
-  },
-  {
-    key: 'minIntervalMs', label: 'Dwell (ms)', min: 0, max: 60000, step: 50,
-    title: 'Minimum closed time before the solenoid may open again. Never delays a close.',
-  },
-  {
-    key: 'overpressure', label: 'Overpressure close (psi)', min: 0, max: 100000, step: 10,
+    key: 'overpressure', label: 'Overpressure · psi', min: 0, max: 100000, step: 10,
     title: 'SECOND LAYER, separate from the setpoint.\n'
          + 'The selected PT at or above this closes GN2 BANG-BANG PRESS AND GROUND GN2 PRESS\n'
          + 'and turns the loop off — whether the loop is on or not. While the PT stays over it,\n'
          + 'neither valve can be opened by hand. Must be above setpoint + deadband.',
+  },
+  {
+    key: 'maxOpenMs', label: 'Max pulse · ms', min: 0, max: 60000, step: 50,
+    title: 'Longest single opening of the bang-bang solenoid. After a close on this cap\n'
+         + 'it reopens only once the pressure is below the bottom of the band. 0 = no cap.',
+  },
+  {
+    key: 'minIntervalMs', label: 'Dwell · ms', min: 0, max: 60000, step: 50,
+    title: 'Minimum closed time before the solenoid may open again. Never delays a close.',
   },
 ];
 
@@ -47,6 +47,18 @@ function pressureSensors() {
   return bus.sensorGroups()
     .map((g) => ({ label: g.label, sensors: g.sensors.filter((s) => !s.board && (s.kind ?? 'pressure') === 'pressure') }))
     .filter((g) => g.sensors.length);
+}
+
+/**
+ * One bang-bang grid cell: eyebrow label over its control, as on the board
+ * cards. Shared by this card and the COPV Press and GOX purge windows.
+ * `box` tags the cell for lookups; `sub` adds a faint line under the control.
+ */
+export function bbField(label, control, { box, sub = false, title } = {}) {
+  return el('div.bb-f', { dataset: box ? { box } : {} },
+    el('label.field', { for: control.id || undefined, text: label, title }),
+    control,
+    sub && el('span.bb-f-sub'));
 }
 
 /** The card, or null on a stand without a GN2 loop. */
@@ -70,9 +82,10 @@ export function gn2Card() {
       text: `${x.pid?.tag?.replace(/\n/g, ' ') || x.id} — ${x.name}${x.id === cfg.sensor ? ' (default)' : ''}`,
     })))));
 
-  const numberInput = (f, extra = {}) => el('input', {
+  const numberInput = (f) => el('input', {
     type: 'number', id: `gn2-${f.key}`, title: f.title ?? '',
-    min: extra.min ?? f.min, max: extra.max ?? f.max,
+    min: f.limit ? s?.limits?.[`${f.limit}Min`] : f.min,
+    max: f.limit ? s?.limits?.[`${f.limit}Max`] ?? undefined : f.max,
     step: typeof f.step === 'string' ? (s?.limits?.[f.step] ?? 1) : f.step,
     dataset: { key: f.key },
     oninput: (e) => { e.target.dataset.dirty = 'true'; update(); },
@@ -87,6 +100,7 @@ export function gn2Card() {
     },
   });
 
+  // The board card's layout (chrome.js controllerCard): APPLY sits where PUSH CONFIG does.
   return el('div.bb-card#gn2-card', {},
     el('div.bb-head', {},
       el('span.bb-name', { text: cfg.name || 'GN2 Press', title: cfg.name || 'GN2 Press' }),
@@ -95,11 +109,7 @@ export function gn2Card() {
         title: 'This loop runs in the ground station, not on the PANDA.\n'
              + 'It commands the solenoid on every edge, at the control-loop rate.',
       }),
-      el('button.tare-chip.bb-push#gn2-apply', {
-        text: 'APPLY', disabled: true,
-        title: 'Send the edited settings together.',
-        onclick: apply,
-      })),
+      el('span.bb-side', { text: 'GROUND', title: 'Runs in the ground station, not on a board bus.' })),
     el('div.bb-readout', {},
       el('span.now#gn2-now', { style: { minWidth: '6ch' }, text: '––––' }),
       el('span.tgt', { text: 'psi' }),
@@ -107,14 +117,14 @@ export function gn2Card() {
     el('div.gn2-pt', {}, el('label.field', { for: 'gn2-pt', text: 'PT' }), ptSelect),
     el('div.bb-compare#gn2-cmp'),
     el('div.bb-track', {}, el('i.band#gn2-band'), el('i.needle#gn2-needle'), el('i.gn2-op#gn2-op')),
-    el('div.bb-inputs', {},
-      FIELDS.map((f) => el('div', {}, el('label.field', { for: `gn2-${f.key}`, text: f.label }),
-        numberInput(f, f.key === 'setpoint'
-          ? { min: s?.limits?.setpointMin, max: s?.limits?.setpointMax ?? undefined }
-          : { min: s?.limits?.deadbandMin, max: s?.limits?.deadbandMax ?? undefined })))),
-    el('div.bb-lim-grid.gn2-limits', {},
-      LIMITS.map((f) => el('div', {}, el('label.field', { for: `gn2-${f.key}`, text: f.label, title: f.title }), numberInput(f)))),
-    el('div.bb-config-actions', {}, el('span.bb-config-status#gn2-status', { text: 'No pending changes', role: 'status' })),
+    el('div.bb-grid', {}, FIELDS.map((f) => bbField(f.label, numberInput(f), { title: f.title }))),
+    el('div.bb-config-actions', {},
+      el('span.bb-config-status#gn2-status', { text: 'No pending changes', role: 'status' }),
+      el('button.btn.sm.bb-push#gn2-apply', {
+        text: 'APPLY', disabled: true,
+        title: 'Send the edited settings together.',
+        onclick: apply,
+      })),
     el('label.toggle.lg.bb-enable#gn2-enrow', {},
       enable, el('span.track'), el('span.bb-enable-text#gn2-entext', { text: 'ENABLE GN2 LOOP' })),
     el('div.bb-fault.hidden#gn2-fault'));

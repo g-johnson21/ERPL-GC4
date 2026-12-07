@@ -2,123 +2,6 @@
    components.css — valve controls, sensor tiles, sidebar widgets, log, tables
    ========================================================================== */
 
-/* ------------------------------------------------------------ valve grid */
-
-.valve-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
-  gap: 8px;
-}
-
-.valve-btn {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 9px 7px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  overflow: hidden;
-  transition: background-color .1s, border-color .1s;
-}
-.valve-btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-2); }
-.valve-btn:disabled { opacity: .45; cursor: not-allowed; }
-.valve-btn:focus-visible { outline: 1px solid var(--text-muted); outline-offset: 1px; }
-
-/* The name leads. `min-height` reserves two lines on every card whether or
-   not this one wraps, so the state rows stay in line across the grid. */
-.valve-btn .v-name {
-  font-size: var(--fs-base);
-  font-weight: 400;
-  color: var(--text);
-  line-height: 1.3;
-  min-height: 2.6em;
-  padding-right: 14px;     /* room for the lock */
-}
-/* The state: the one large thing on the card. Neutral when closed; colour
-   arrives only when the valve is open (or hazardous, or regulated). */
-.valve-btn .v-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 7px 5px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  font-stretch: 87.5%;
-  letter-spacing: .08em;
-  line-height: 1.1;
-  background: var(--surface-2);
-  color: var(--text-muted);
-}
-.valve-btn[data-state="open"] .v-state {
-  background: var(--ok-bg);
-  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
-  color: var(--ok);
-}
-
-/* Igniters and other momentary/pyro actuators read as hazardous when live. */
-.valve-btn[data-hazard="true"][data-state="open"] .v-state {
-  background: var(--danger-bg);
-  border-color: var(--danger);
-  color: var(--danger);
-}
-.valve-btn[data-hazard="true"][data-state="open"] { border-color: var(--danger); }
-
-/* Tag and diagnostics: one faint line. The tag never shrinks (it is read back
-   on comms); the type is what yields when the line runs out of width. */
-.valve-btn .v-meta {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
-  font-size: var(--fs-sm);
-  font-stretch: 87.5%;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.3;
-  color: var(--text-faint);
-  white-space: nowrap;
-}
-.valve-btn .v-meta > * { flex: none; }
-.valve-btn .v-meta > * + *::before { content: "·"; margin-right: 5px; color: var(--text-faint); font-weight: 400; }
-.valve-btn .v-id { color: var(--text-muted); }
-.valve-btn .v-type {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  letter-spacing: .04em;
-}
-/* Coil current: quiet unless it disagrees with the commanded state. */
-.valve-btn .v-dc[data-mismatch="true"] { color: var(--warn); font-weight: 600; }
-
-.valve-btn .v-lock {
-  position: absolute;
-  top: 8px; right: 8px;
-  color: var(--text-faint);
-}
-.valve-btn .v-lock svg { width: 12px; height: 12px; display: block; }
-
-/* A section's count, beside its eyebrow. */
-.group-head .group-count { font-weight: 400; letter-spacing: 0; font-variant-numeric: tabular-nums; }
-
-/* ------------------------------------------------------------ sensor grid */
-
-.sensor-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--scols, 4), minmax(0, 1fr));
-  gap: 10px;
-}
-/* Strip cards are ~100px wide: a step down so reading + units fit. */
-.sensor-grid .sensor-card .s-value { font-size: 18px; margin: 1px 0; }
-
 /* ------------------------------------------------- data page: one screen */
 
 /* The Data page claims the viewport so the column grid below has a definite
@@ -261,7 +144,7 @@
 /* ------------------------------------------ data page: plots, not cards */
 
 /* No plate and no border: a title row (line swatch, name, faint tag, the
-   reading), then the trace, whose sparse left axis and faint baseline are
+   reading), then the trace, whose axis lines and labels are
    drawn by spark.js. Plots are separated by space alone; the line is the
    brightest thing. Scoped to the dashboard — the Control Grid's strip keeps
    its cards. */
@@ -291,6 +174,55 @@
 /* A board transducer had a dashed outline; with no outline, the tag says it. */
 .dash .sensor-card[data-board="true"] .s-id::after { content: " · BOARD"; }
 .dash.editing .panel-col > .sensor-card:hover { outline: 1px dashed var(--border-strong); outline-offset: 1px; }
+
+/* A combined graph: the title row is a legend, one entry per line, wrapping
+   when the lane is narrow. Each entry carries its own alarm colour. */
+.sensor-card.multi { display: flex; flex-direction: column; }
+.s-legend { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; flex: none; min-width: 0; }
+.lg-entry { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
+.lg-swatch {
+  flex: none;
+  align-self: center;
+  width: 10px;
+  height: 2px;
+  padding: 0;
+  border: none;
+  background: var(--line, var(--trace));
+}
+/* In Customize the swatch is the colour picker: a bigger target. */
+.lg-swatch-btn { width: 14px; height: 10px; border-radius: 1px; cursor: pointer; }
+.lg-name { font-size: var(--fs-md); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lg-entry .s-id { font-size: var(--fs-sm); font-stretch: 87.5%; color: var(--text-faint); white-space: nowrap; }
+.lg-value { display: inline-flex; align-items: baseline; gap: 3px; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+.lg-value .s-num { display: inline-block; text-align: right; }
+.lg-value .s-units { font-size: var(--fs-sm); font-weight: 400; color: var(--text-faint); }
+.sensor-card.sz-large .lg-value { font-size: var(--fs-xl); }
+.lg-entry .tare-chip { margin-left: 0; }
+.lg-split { padding: 0 4px; }
+.lg-entry[data-status="warn"] :is(.lg-name, .lg-value) { color: var(--warn); }
+.lg-entry[data-status="warn"] .lg-swatch { background: var(--warn); }
+.lg-entry[data-status="danger"] :is(.lg-name, .lg-value) { color: var(--danger); }
+.lg-entry[data-status="danger"] .lg-swatch { background: var(--danger); }
+.lg-entry[data-status="stale"] .lg-value { color: var(--text-faint); }
+.lg-entry[data-board="true"] .s-id::after { content: " · BOARD"; }
+.sensor-card.multi .s-spark { margin-top: 3px; }
+@media (max-width: 760px) {
+  .dash .sensor-card.multi { display: flex; }
+  .dash .sensor-card.multi .s-spark { width: 100%; min-height: 64px; }
+}
+
+/* Dragging a plot onto the middle of another combines them. */
+.dash.editing [data-sensor].merge-over { outline: 2px solid var(--gold); outline-offset: 1px; }
+.dash-ghost .dg-merge { display: none; color: var(--gold); font-weight: 600; }
+.dash-ghost.merge .dg-merge { display: inline; }
+.dash-ghost.merge .dg-copy { display: none; }
+.cp-select { max-width: 240px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 2px 4px; }
+.cp-add { align-self: flex-end; padding: 1px 10px; }
+
+/* Hover readout over a combined graph: one row per line. */
+.st-line { display: flex; align-items: baseline; gap: 7px; }
+.st-line .st-sw { flex: none; align-self: center; width: 10px; height: 2px; background: var(--sw); }
+.st-line .st-value { margin: 0 0 0 auto; padding-left: 10px; }
 
 /* Line colour picker (Customize › a channel's tools). */
 .color-btn .cp-dot { display: block; width: 9px; height: 9px; border-radius: 1px; background: var(--line, var(--trace)); }
@@ -345,6 +277,9 @@
   background: var(--surface);
   cursor: pointer;
 }
+/* The same picker as a Config valve field (channel-editor.js colorField). */
+.ch-field .cp-row { max-width: none; margin-bottom: 6px; }
+.ch-field .cp-custom input { width: 30px; flex: none; }
 
 /* ----------------------------------------------- compact line: on-the-page */
 
@@ -880,29 +815,27 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 }
 .abort-banner strong { display: block; font-size: var(--fs-sm); font-weight: 700; font-stretch: 75%; letter-spacing: .1em; }
 
-/* --------------------------------------------------- sidebar: bang-bang */
+/* ------------------------------------------------------ bang-bang cards */
 
-/* No coloured edge: the name ("Fuel Tank Press") and fixed stacking order
-   say which tank a card is, and the deadband band on its track keeps the
-   tank's colour where it describes the fluid. */
+/* No box: one card above the other, split by a hairline and space. The
+   pressure the board regulates on is the hero; every setting sits in one
+   compact grid of eyebrow-labelled boxes; colour appears only for state. */
+#bb-list { display: grid; grid-template-columns: minmax(0, 1fr); }
 .bb-card {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  padding: 9px 10px 10px;
-  margin-bottom: 8px;
+  position: relative;
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--border);
 }
-.bb-card:last-child { margin-bottom: 0; }
+.bb-card:first-child { border-top: none; padding-top: 0; }
 .bb-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 70px max-content;
-  grid-template-areas: 'name push side' 'source push tare';
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'name side' 'source tare';
   align-items: center;
-  gap: 4px 3px;
-  margin-bottom: 8px;
+  gap: 1px 6px;
 }
-.bb-name { grid-area: name; font-size: var(--fs-md); font-weight: 500; }
-.bb-sub { grid-area: source; font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-faint); }
+.bb-name { grid-area: name; font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
+.bb-sub { grid-area: source; font-size: var(--fs-sm); font-stretch: 87.5%; color: var(--text-faint); }
 .bb-name, .bb-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Which of the board's two buses this controller is. The letter is the one
@@ -910,198 +843,141 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .bb-side {
   grid-area: side;
   justify-self: end;
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  font-weight: 500;
-  letter-spacing: .08em;
-  padding: 1px 5px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-muted);
-  flex: none;
-}
-
-/* The compact push button spans the title and source rows beside BUS/TARE,
-   so it never wraps into a new row or shifts the pressure readout down. */
-.bb-head .bb-push {
-  grid-area: push;
-  width: 70px;
-  height: 36px;
-  margin: 0;
-  padding: 2px 4px;
-  white-space: pre-line;
-  line-height: 1.3;
-  font-family: var(--mono);
   font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
-  color: var(--text-muted);
-  background: var(--surface-2);
+  color: var(--text-faint);
 }
 .bb-config-tools { grid-area: tare; display: flex; align-items: center; justify-content: flex-end; gap: 3px; }
 .bb-config-tools .tare-chip { margin-left: 0; }
 .bb-head .tare-chip:disabled { opacity: .35; cursor: not-allowed; }
 
-/* The ground station's own reading of the same tank, and the gap. Small on
-   purpose: it is a cross-check, not the number being regulated. */
-.bb-compare {
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
-  margin: -4px 0 7px;
-  min-height: 12px;
-}
-
-.bb-overrides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 7px; }
-.bb-overrides .btn[data-on="true"] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
-
-.bb-lim-check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 7px;
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.bb-lim-check input { margin: 0; }
-
-/* Predictive shutoff sits with the auto-vent checkbox but reads as a switch:
-   everything else in this panel is a number the loop uses, and this changes
-   how the loop runs. Muted to the same weight as its neighbour so it does not
-   compete with the enable control below the panel. */
-.bb-lim-toggle {
-  margin-top: 8px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-muted);
-  gap: 7px;
-}
-.bb-lim-toggle .track { width: 28px; height: 16px; }
-.bb-lim-toggle .track::after { width: 10px; height: 10px; }
-.bb-lim-toggle input:checked + .track::after { transform: translateX(12px); }
-/* Disarmed, the board refuses to turn this on — so the row says so by being
-   unavailable rather than by accepting a click the server will refuse. */
-.bb-lim-toggle:has(input:disabled) { opacity: .45; cursor: not-allowed; }
-/* On, it is worth seeing from the collapsed card: the press trace it produces
-   is not the same experiment as one recorded without it. */
-.bb-lim-toggle:has(input:checked) { color: var(--ok); }
-
 .bb-readout {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-family: var(--mono);
+  margin: 6px 0 1px;
   font-variant-numeric: tabular-nums;
-  margin-bottom: 8px;
 }
-.bb-readout .now { font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.03em; display: inline-block; text-align: right; flex: none; }
-.bb-readout .tgt { font-size: var(--fs-xs); color: var(--text-faint); }
+.bb-readout .now { font-size: 30px; font-weight: 600; line-height: 1.05; display: inline-block; text-align: right; flex: none; color: var(--text); }
+.bb-readout .tgt { font-size: var(--fs-sm); color: var(--text-faint); }
+/* The loop's state, as the BOARD reports it: a word in its state colour.
+   `warn` covers the states where the screen is not current — a lost
+   heartbeat or a config the board has not confirmed. */
 .bb-readout .out {
   margin-left: auto;
-  font-size: var(--fs-2xs);
-  font-weight: 500;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .1em;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
   color: var(--idle);
 }
-/* Toned by what the BOARD reports, not by anything this browser computed.
-   `warn` covers the states where the screen is not current — a lost heartbeat
-   or a config the board has not confirmed — which read very differently from
-   a loop that is simply off. */
-.bb-readout .out[data-tone="ok"] { background: var(--ok-bg); color: var(--ok); }
-.bb-readout .out[data-tone="warn"] { background: var(--warn-bg); color: var(--warn); }
-.bb-readout .out[data-tone="danger"] { background: var(--danger-bg); color: var(--danger); }
+.bb-readout .out[data-tone="ok"] { color: var(--ok); }
+.bb-readout .out[data-tone="warn"] { color: var(--warn); }
+.bb-readout .out[data-tone="danger"] { color: var(--danger); }
+
+/* The ground station's own reading of the same tank, and the gap. Small on
+   purpose: it is a cross-check, not the number being regulated. */
+.bb-compare {
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  min-height: 15px;
+  margin-bottom: 5px;
+}
 
 .bb-track {
   position: relative;
   height: 4px;
   border-radius: 1px;
   background: var(--surface-3);
-  margin-bottom: 9px;
+  margin-bottom: 10px;
   overflow: hidden;
 }
 .bb-track .band {
   position: absolute;
   top: 0; bottom: 0;
-  background: color-mix(in srgb, var(--group-color, var(--accent)) 45%, transparent);
+  background: color-mix(in srgb, var(--group-color, var(--idle)) 45%, transparent);
 }
 .bb-track .needle {
   position: absolute;
   top: -2px; bottom: -2px;
   width: 2px;
   background: var(--text);
-  border-radius: 0;
 }
-
-/* The GN2 card's extras: the live PT selector, and the overpressure close
-   marked on the track in danger red, beside the band it must sit above. */
-.bb-track .gn2-op {
-  position: absolute;
-  top: 0; bottom: 0;
-  width: 2px;
-  background: var(--danger);
-}
+/* The GN2 card's overpressure close, on the track in danger red. */
+.bb-track .gn2-op { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--danger); }
 .gn2-pt { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
 .gn2-pt .field { margin: 0; }
 .gn2-pt select { flex: 1; min-width: 0; }
-.gn2-limits { grid-template-columns: 1fr 1fr 1fr; margin-bottom: 7px; }
 
-.bb-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 7px; }
-.bb-inputs .field { margin-bottom: 2px; }
-
-.bb-config-actions { display: grid; gap: 4px; margin-bottom: 8px; }
-.bb-config-status { font-size: var(--fs-xs); color: var(--text-faint); }
-.bb-config-status[data-pending="true"] { color: var(--warn); }
+/* Every setting, three to a row: eyebrow over a right-aligned number. */
+.bb-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px 8px;
+  margin-bottom: 9px;
+}
+.bb-card .field {
+  display: block;
+  margin: 0 0 3px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bb-card input[type="number"] {
+  min-width: 0;
+  padding: 3px 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .bb-card input[data-dirty="true"] { border-color: var(--warn); }
-
-/* Duty-cycle limits and trips. When collapsed, the summary keeps the live
-   values readable without opening the inputs. */
-.bb-limits {
-  border-top: 1px solid var(--border);
-  margin: 0 0 8px;
-  padding-top: 6px;
-}
-.bb-limits > summary {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-  cursor: pointer;
-  list-style: none;
-  font-size: var(--fs-xs);
+/* A live note under a field (the COPV and GOX windows: time left, psi to go). */
+.bb-f-sub { display: block; min-height: 1.2em; margin-top: 2px; font-size: var(--fs-2xs); font-stretch: 87.5%; color: var(--text-faint); font-variant-numeric: tabular-nums; text-align: right; }
+/* A value shown, not edited: same box metrics, no box. */
+.bb-ro {
+  display: block;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
-  user-select: none;
 }
-.bb-limits > summary::-webkit-details-marker { display: none; }
-.bb-limits > summary::before {
-  content: "▸";
-  font-size: var(--fs-2xs);
-  color: var(--text-faint);
-  transition: transform .12s;
+
+.bb-checks { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 9px; }
+.bb-lim-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-md);
+  color: var(--text-muted);
+  cursor: pointer;
 }
-.bb-limits[open] > summary::before { transform: rotate(90deg); }
-.bb-limits > summary:hover { color: var(--text); }
-.bb-lim-title { font-family: var(--mono); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; flex: none; }
-/* The values get their own full-width row rather than sharing the title's.
-   Four settings do not fit beside a label in a 280px sidebar, and an
-   ellipsised limit is worse than no limit shown at all. */
-.bb-lim-sum {
-  flex-basis: 100%;
-  margin-left: 15px;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  line-height: 1.4;
-  color: var(--text-faint);
-}
-/* Open, the inputs below say the same thing with more precision. */
-.bb-limits[open] .bb-lim-sum { display: none; }
-.bb-lim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 7px; }
-.bb-lim-grid .field { margin-bottom: 2px; }
+.bb-lim-check input { margin: 0; }
+/* Predictive shutoff reads as a switch: it changes how the loop runs. */
+.bb-lim-toggle { font-size: var(--fs-md); color: var(--text-muted); gap: 7px; }
+.bb-lim-toggle .track { width: 28px; height: 16px; }
+.bb-lim-toggle .track::after { width: 10px; height: 10px; }
+.bb-lim-toggle input:checked + .track::after { transform: translateX(12px); }
+/* Disarmed, the board refuses to turn this on — unavailable, not refused. */
+.bb-lim-toggle:has(input:disabled) { opacity: .45; cursor: not-allowed; }
+.bb-lim-toggle:has(input:checked) { color: var(--ok); }
+
+.bb-config-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; min-height: 24px; }
+.bb-config-status { font-size: var(--fs-sm); color: var(--text-faint); }
+.bb-config-status[data-pending="true"] { color: var(--warn); }
+.bb-config-actions .bb-push { flex: none; }
+
+.bb-overrides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.bb-overrides .btn[data-on="true"] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 
 .toggle {
   display: flex;
@@ -1176,36 +1052,11 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   font-weight: 600;
 }
 
-/* Keep both regulators in view with their limits expanded. Inputs retain
-   their labels and the enable/vent/abort controls remain separate targets. */
 .sidebar-col.regulators > .sidebar-section { padding: 8px; }
-#bb-list { display: grid; gap: 8px; }
-.bb-card { padding: 7px 8px; margin-bottom: 0; }
-.bb-head {
-  grid-template-areas: 'name name name' 'source push side' 'source push tare';
-  margin-bottom: 4px;
-}
-.bb-readout { margin-bottom: 4px; }
-.bb-compare { margin: 0 0 4px; }
-.bb-track { margin-bottom: 5px; }
-.bb-inputs { gap: 5px; margin-bottom: 5px; }
-.bb-card input[type="number"] { min-width: 0; padding: 4px 6px; }
-.bb-limits { margin-bottom: 5px; padding-top: 4px; }
-.bb-lim-grid { gap: 4px 5px; margin-top: 4px; }
-.bb-lim-check, .bb-lim-toggle { margin-top: 5px; }
-.bb-config-actions { margin-bottom: 5px; }
-.bb-card .toggle.lg { padding: 5px 7px; font-size: var(--fs-xs); gap: 7px; }
+.bb-card .toggle.lg { padding: 6px 8px; font-size: var(--fs-xs); gap: 8px; }
 .bb-card .toggle.lg .track { width: 36px; height: 20px; }
 .bb-card .toggle.lg .track::after { width: 12px; height: 12px; }
 .bb-card .toggle.lg input:checked + .track::after { transform: translateX(16px); }
-.bb-overrides { margin-top: 5px; }
-
-/* Always one tank above the other, whatever the window. On a short screen
-   the sidebar zooms out to fit (sidebar-fit.js) rather than putting the two
-   cards side by side: side by side the LOX and fuel cards swap places on the
-   screen depending on its shape, and where a card is is part of how an
-   operator knows which tank they are about to act on. */
-#bb-list { grid-template-columns: minmax(0, 1fr); }
 
 /* ---- collapsing a card (chrome.js collapsibleCard). The chevron sits in the
    card's top-right corner; collapsed, the card is one line -- name, live
@@ -1216,7 +1067,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   width: 20px; height: 20px; border-color: transparent;
 }
 .bb-card-toggle svg { transition: transform .15s ease; }
-.bb-card .bb-name { padding-right: 22px; }
+.bb-card:has(> .bb-card-toggle) .bb-head { padding-right: 24px; }
 .bb-card.collapsed .bb-card-toggle svg { transform: rotate(-90deg); }
 /* Folded: the body is clipped to nothing but stays laid out (sidebar-fit.js
    measures it there), and the summary line stands in for it. */
@@ -1370,7 +1221,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 
 /* Lives in the header popover now — see .rec-files in base.css. */
 .file-list {
-  max-height: 46vh;
+  max-height: calc(46vh / var(--tab-zoom, 1));
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1486,7 +1337,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .data-table td.st-stale { color: var(--text-faint); }
 
 .table-wrap {
-  max-height: calc(100vh - var(--header-h) - 130px);
+  max-height: calc(100vh / var(--tab-zoom, 1) - var(--header-h) - 130px);
   overflow: auto;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -1623,7 +1474,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   width: 100%;
   font-family: var(--code);
   font-variant-numeric: normal;
-  min-height: calc(100vh - var(--header-h) - 190px);
+  min-height: calc(100vh / var(--tab-zoom, 1) - var(--header-h) - 190px);
   tab-size: 2;
   padding: 10px 12px;
   border: none;
@@ -1640,8 +1491,8 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   top: calc(100% + 6px);
   right: 0;
   z-index: 30;
-  width: min(520px, 80vw);
-  max-height: 50vh;
+  width: min(520px, calc(80vw / var(--tab-zoom, 1)));
+  max-height: calc(50vh / var(--tab-zoom, 1));
   overflow-y: auto;
   padding: 8px 11px;
   border: 1px solid var(--border-strong);
@@ -2585,7 +2436,7 @@ body.shift-armed [data-needs-shift="true"]:not(:disabled) {
   outline: 2px solid var(--warn);
   outline-offset: 1px;
 }
-body.shift-armed .valve-btn[data-needs-shift="true"]:not(:disabled) { outline-offset: -1px; }
+body.shift-armed .ov-valve[data-needs-shift="true"]:not(:disabled) { outline-offset: -1px; }
 /* The list clips its rows, so the outline has to sit inside the row. */
 body.shift-armed .seq-btn[data-needs-shift="true"]:not(:disabled) { outline-offset: -2px; }
 body.shift-armed .toggle.lg[data-needs-shift="true"] {
@@ -2670,106 +2521,83 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   .data-table th, .data-table td { padding: 6px 7px; }
 }
 
-/* ============================================================ PT ALERTS ===
-   The out-of-bounds tray along the bottom of the page. Minor is yellow and
-   steady; major is red and flashes. It is centred over the page's content
-   (alerts.js keeps `left` and `max-width` in step with it) so it never lands
-   on the control sidebar, and only the rows themselves take the pointer. */
+/* ============================================================== ALERTS ====
+   The ALERTS card in the header (base.css places it next to STATE) counts
+   minor alerts on a --warn triangle and major ones on a --danger diamond.
+   Its popover, hung from the body below the header, lists one level's rows
+   with MUTE ALL / SHOW ALL in the footer. Rows are tinted, not flashing: the
+   major indicator on the card is what flashes. */
 
-.alert-tray {
-  position: fixed;
-  bottom: 14px;
-  transform: translateX(-50%);
+.alert-pop {
+  position: fixed;               /* top / left set by alerts.js under the indicator */
   width: 640px;
-  z-index: 90;
+  max-width: calc(100vw / var(--tab-zoom, 1) - 16px);
+  max-height: calc(60vh / var(--tab-zoom, 1));
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  pointer-events: none;
-  animation: link-alert-in .18s ease-out;
+  padding: 8px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  z-index: 60;
 }
-.alert-tray[hidden] { display: none; }
-.alert-tray > * { pointer-events: auto; }
-
-.alert-head {
+.alert-pop-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 6px 5px 12px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-strong);
-  background: var(--surface-2);
-  box-shadow: var(--shadow-lg);
-  font-family: var(--mono);
+  padding: 2px 4px 4px;
   font-size: var(--fs-xs);
   font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
 }
-.alert-tray[data-level="major"] .alert-head { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
-.alert-tray[data-level="minor"] .alert-head { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
-/* Muted or all dismissed: one quiet line that still counts what is active. */
-.alert-tray[data-mode="muted"] .alert-head,
-.alert-tray[data-mode="dismissed"] .alert-head {
-  color: var(--text-muted);
-  border-color: var(--border-strong);
-  font-weight: 500;
+.alert-pop[data-level="minor"] .alert-pop-head > :first-child { color: var(--warn); }
+.alert-pop[data-level="major"] .alert-pop-head > :first-child { color: var(--danger); }
+.alert-pop-count { font-variant-numeric: tabular-nums; color: var(--text); }
+.alert-pop-muted { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--text-muted); }
+.alert-pop-muted svg { width: 12px; height: 12px; }
+.alert-list { display: flex; flex-direction: column; gap: 4px; }
+.alert-empty { padding: 6px 4px 8px; font-size: var(--fs-md); color: var(--text-faint); }
+.alert-pop-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
-.alert-spacer { flex: 1; }
-.alert-btn {
-  font: inherit;
-  font-size: var(--fs-2xs);
-  letter-spacing: .1em;
-  padding: 3px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-}
-.alert-btn:hover { background: var(--surface-3); }
-.alert-btn.mute { border-color: currentColor; }
 
 .alert-row {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto 22px;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto 22px;
   align-items: center;
   gap: 10px;
-  padding: 7px 8px 7px 10px;
+  padding: 6px 6px 6px 10px;
   border-radius: var(--radius);
-  border: 1px solid currentColor;
-  box-shadow: var(--shadow-lg);
+  border: 1px solid color-mix(in srgb, currentColor 45%, var(--border));
   font-size: var(--fs-md);
   white-space: nowrap;
 }
 .alert-row.minor {
   color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 16%, var(--surface));
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
 }
 .alert-row.major {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 20%, var(--surface));
-  animation: alert-flash 0.9s steps(1, end) infinite;
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
 }
-/* A hard on/off flash rather than a fade: a fade reads as "loading". */
-@keyframes alert-flash {
-  0%   { background: color-mix(in srgb, var(--danger) 55%, var(--surface)); color: #fff; }
-  50%  { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); }
-}
-.alert-row[data-stale="true"] { opacity: .6; animation: none; }
-.alert-sev {
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  letter-spacing: .12em;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid currentColor;
-}
-.alert-tag { font-family: var(--mono); font-weight: 700; letter-spacing: .04em; }
-.alert-name { overflow: hidden; text-overflow: ellipsis; opacity: .85; }
-.alert-val { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; }
+.alert-row[data-stale="true"] { opacity: .6; }
+/* Dismissed on this station: still active, still counted, set back. */
+.alert-row[data-dismissed="true"] { opacity: .45; background: var(--surface-2); }
+.alert-tag { font-weight: 700; letter-spacing: .04em; }
+.alert-name { overflow: hidden; text-overflow: ellipsis; color: var(--text); opacity: .85; }
+.alert-val { font-weight: 700; font-variant-numeric: tabular-nums; }
 .alert-bound, .alert-age {
-  font-family: var(--mono);
   font-size: var(--fs-xs);
   opacity: .85;
   font-variant-numeric: tabular-nums;
@@ -2785,19 +2613,52 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   font-size: 12px;
 }
 .alert-x:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
-.alert-more {
-  align-self: center;
-  padding: 3px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-}
 @media (max-width: 720px) {
-  .alert-row { grid-template-columns: auto auto minmax(0, 1fr) auto 22px; }
+  .alert-row { grid-template-columns: auto auto auto 22px; }
   .alert-bound, .alert-name { display: none; }
+}
+
+/* The WARNINGS terminal: the P&ID sidebar's event-log slot, listing every
+   active alert (alerts.js warningsSection). Same rows as the popover, folded
+   onto three lines to fit the 280px column, with the card's triangle /
+   diamond in front. The list scrolls; the footer stays put under it. */
+.warn-section .section-title { justify-content: flex-start; }
+.warn-note { display: inline-flex; align-items: center; gap: 3px; color: var(--text-muted); }
+.warn-note svg { width: 11px; height: 11px; }
+.warn-counts { display: inline-flex; gap: 8px; margin-left: auto; }
+.warn-count { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.warn-count svg { width: 10px; height: 10px; fill: currentColor; }
+.warn-count[data-n="0"] svg { opacity: .45; }
+.warn-count.minor:not([data-n="0"]) { color: var(--warn); }
+.warn-count.major:not([data-n="0"]) { color: var(--danger); }
+.warn-list { display: flex; flex-direction: column; gap: 4px; padding: 4px; }
+.warn-list > * { flex: none; }
+.warn-list .alert-empty { padding: 4px; font-size: var(--fs-sm); }
+.warn-list .alert-row {
+  grid-template-columns: 10px minmax(0, 1fr) auto 22px;
+  grid-template-areas: "shape tag val x" ". name name name" ". bound age age";
+  gap: 1px 8px;
+  padding: 5px 4px 5px 8px;
+  font-size: var(--fs-sm);
+}
+.warn-list .alert-shape { grid-area: shape; display: grid; }
+.warn-list .alert-shape svg { width: 10px; height: 10px; fill: currentColor; }
+.warn-list .alert-tag { grid-area: tag; overflow: hidden; text-overflow: ellipsis; }
+.warn-list .alert-val { grid-area: val; text-align: right; }
+.warn-list .alert-row > :last-child { grid-area: x; }
+.warn-list .alert-name { grid-area: name; }
+.warn-list .alert-bound { grid-area: bound; overflow: hidden; text-overflow: ellipsis; }
+.warn-list .alert-age { grid-area: age; text-align: right; }
+.warn-foot:empty { display: none; }
+.warn-foot .alert-pop-foot { margin-top: 8px; padding-top: 0; border-top: none; }
+
+/* Read by a screen reader, not drawn. */
+.visually-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------- alerts config tab --- */
@@ -2864,6 +2725,11 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .valve-alert-del:hover { color: var(--danger); }
 
 /* ================================================================ TIMERS === */
+/* Station timers and leak checks (timers.js). A floating dock on every page
+   but the Overview, where the same cards sit docked in its Timers section.
+   Cards read like the alert rows: a --surface-2 plate on a --border-strong
+   hairline, state as a tint (expired takes the minor alert's warn tint). Only
+   the floating dock gets a shadow; in-page cards never do. */
 
 .timer-dock {
   position: fixed;
@@ -2871,36 +2737,42 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   width: 250px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .timer-dock[hidden] { display: none; }
+/* The grip is a header plate with an eyebrow on it. */
 .timer-dock-grip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 3px 4px 3px 10px;
+  padding: 2px 3px 2px 10px;
   border-radius: var(--radius);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  letter-spacing: .12em;
-  color: var(--text-faint);
+  background: var(--hdr-plate);
+  border: 1px solid var(--hdr-line);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
   cursor: grab;
   user-select: none;
   touch-action: none;
 }
 .timer-dock-grip:active { cursor: grabbing; }
 .timer-card {
-  padding: 8px 10px 9px;
+  padding: 5px 4px 7px 10px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-lg);
 }
-/* Expired is the one state worth an edge: the face turns warn too. */
-.timer-card[data-state="expired"] { border-color: var(--warn); }
-.tc-head { display: flex; align-items: center; gap: 4px; }
+.timer-dock .timer-card { box-shadow: var(--shadow-lg); }
+.timer-card[data-state="expired"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+}
+.tc-head { display: flex; align-items: center; gap: 2px; }
 .tc-name {
   flex: 1;
   min-width: 0;
@@ -2908,9 +2780,9 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-md);
-  font-weight: 500;
+  font-weight: 600;
 }
-.tc-mode { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-faint); margin-right: 2px; }
+.tc-mode { font-size: var(--fs-sm); font-stretch: 87.5%; color: var(--text-faint); margin-right: 4px; }
 .timer-icon-btn {
   width: 22px; height: 22px;
   display: grid; place-items: center;
@@ -2924,28 +2796,25 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 }
 .timer-icon-btn:hover { background: var(--surface-3); color: var(--text); border-color: var(--border); }
 .tc-face {
-  margin-top: 2px;
-  font-family: var(--mono);
-  font-size: 26px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-size: 24px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
 .timer-card[data-state="paused"] .tc-face { color: var(--text-faint); }
 .timer-card[data-state="expired"] .tc-face { color: var(--warn); }
 .tc-pt {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin: 4px 6px 0 0;
+  padding-top: 4px;
   border-top: 1px solid var(--border);
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
   font-variant-numeric: tabular-nums;
 }
 .tc-pt-line { display: flex; gap: 8px; justify-content: space-between; }
-.tc-pt-tag { font-weight: 600; color: var(--text); }
+.tc-pt-tag { font-weight: 700; letter-spacing: .04em; color: var(--text); }
 .tc-pt-vals { color: var(--text-muted); }
-.tc-pt-delta { margin-top: 3px; font-size: var(--fs-sm); font-weight: 600; }
+.tc-pt-delta { margin-top: 2px; font-weight: 600; }
 .tc-pt-delta[data-dir="down"] { color: var(--warn); }
 .tc-pt-delta[data-dir="up"] { color: var(--info); }
 .tc-pt-delta[data-dir="flat"] { color: var(--ok); }
@@ -2962,7 +2831,7 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   position: fixed;
   z-index: 81;
   width: 320px;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw / var(--tab-zoom, 1) - 16px);
   border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -3003,55 +2872,15 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 }
 .press-caret:hover:not(:disabled) { background: var(--surface-3); color: var(--text); border-color: var(--border); }
 .press-caret:disabled { opacity: .3; cursor: default; }
-.press-body { padding: 8px 10px 10px; }
-.press-reading { display: flex; align-items: baseline; gap: 8px; }
-.press-reading-label { font-family: var(--mono); font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); }
-.press-reading-value {
-  font-family: var(--mono);
-  font-size: 28px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-  margin-left: auto;
-}
-.press-unit { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-faint); }
-.press-delta {
-  margin-top: 2px;
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
+/* The body is a bang-bang card (chrome.js controllerCard): readout, grid,
+   status + primary action, overrides. The grip above is its frame. */
+.press-win .bb-card { border-top: none; padding: 8px 10px 10px; }
 .press-delta[data-dir="up"] { color: var(--info); }
 .press-delta[data-dir="down"] { color: var(--warn); }
-.press-delta[data-dir="flat"] { color: var(--text-faint); }
-.press-boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
-.press-box {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  min-width: 0;
-}
-.press-box-label { font-size: var(--fs-2xs); color: var(--text-muted); line-height: 1.2; }
-.press-box-input { display: flex; align-items: baseline; gap: 3px; }
-.press-box-input input { width: 100%; min-width: 0; text-align: right; }
-.press-box-sub {
-  min-height: 1.2em;
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-.press-status {
-  margin-top: 8px;
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-}
+.press-unit { font-size: var(--fs-xs); color: var(--text-faint); }
+/* Status shares the row with the primary button, as PUSH CONFIG's does. */
+.press-win .bb-config-status { flex: 1; min-width: 0; }
+.press-win .bb-card .btn { text-transform: uppercase; }
 .press-status[data-kind="active"] { color: var(--info); font-weight: 600; }
 .press-status[data-kind="wait"] { color: var(--text); }
 .press-status[data-kind="blocked"] { color: var(--warn); }
@@ -3059,50 +2888,17 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .press-status[data-kind="holding"] { color: var(--info); font-weight: 600; }
 .press-status[data-kind="override"] { color: var(--warn); font-weight: 600; }
 .btn.override { background: var(--warn-bg, var(--surface-3)); border-color: var(--warn); color: var(--warn); }
-.press-actions { display: flex; gap: 6px; margin-top: 8px; }
-.press-actions .btn { flex: 1; }
 
-.gox-chip {
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  font-weight: 600;
-}
-.gox-chip[data-on="true"] { color: var(--ok); border-color: var(--ok); background: var(--ok-bg); }
-.gox-band {
-  position: relative;
-  height: 8px;
-  margin: 8px 0 4px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--info) 35%, transparent), color-mix(in srgb, var(--warn) 35%, transparent));
-}
-.gox-band-zone {
-  position: absolute; top: 0; bottom: 0;
-  background: var(--surface-3);
-  border-left: 1px solid var(--text-faint);
-  border-right: 1px solid var(--text-faint);
-}
-.gox-band-mark {
-  position: absolute; top: -3px;
-  width: 3px; height: 14px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--text);
-}
+/* GOX: the deadband on the track, the needle in the colour of the side it is past. */
+.gox-band-zone { border-left: 1px solid var(--text-faint); border-right: 1px solid var(--text-faint); }
 .gox-band-mark[data-side="open"] { background: var(--warn); }
 .gox-band-mark[data-side="close"] { background: var(--info); }
-.gox-valve {
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
+.gox-valve { font-weight: 600; color: var(--text-muted); }
 .gox-valve[data-state="open"] { color: var(--warn); }
-.gox-win .press-boxes { grid-template-columns: repeat(2, 1fr); }
+.gox-win .bb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .gox-hint { margin: -4px 0 12px; }
 
-.press-modal { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; }
+.press-modal { width: min(460px, calc(100vw / var(--tab-zoom, 1) - 32px)); max-height: calc(100vh / var(--tab-zoom, 1) - 48px); overflow-y: auto; }
 .press-modal .press-field { margin-bottom: 12px; }
 .press-field-pair { display: flex; gap: 16px; }
 .press-targets { display: flex; flex-direction: column; gap: 4px; }
@@ -3164,21 +2960,6 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .st-valve[data-state="open"] b { color: var(--ok); }
 .st-valve[data-state="closed"] b { color: var(--danger); }
 
-/* ------------------------------------------ bang-bang valves on the grid --- */
-
-/* Owned by a live bang-bang loop: yellow for as long as it is, with no claim
-   about open or closed. Full strength, not dimmed like a locked valve -- this
-   is the most important state on the card, not an unavailable one. */
-.valve-btn[data-bb="true"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
-.valve-btn[data-bb="true"]:disabled { opacity: 1; cursor: not-allowed; }
-.valve-btn[data-bb="true"] .v-state {
-  background: var(--warn-bg);
-  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
-  color: var(--warn);
-  font-weight: 600;
-}
-/* On a live loop's side (indicateValves): yellow card, real state still shown. */
-.valve-btn[data-bb-side="true"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
 .vt-bbside { color: var(--warn); }
 .vt-fault { color: var(--danger); font-weight: 600; }
 
@@ -3455,7 +3236,7 @@ body.ch-dragging, body.ch-dragging * { cursor: grabbing !important; user-select:
 
 /* Completion popup: fixed, so the editor's overflow never clips it. */
 .sc-pop {
-  position: fixed; z-index: 1200; min-width: 280px; max-width: min(560px, 92vw); overflow: hidden;
+  position: fixed; z-index: 1200; min-width: 280px; max-width: min(560px, calc(92vw / var(--tab-zoom, 1))); overflow: hidden;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
 }
@@ -3530,8 +3311,7 @@ body.ch-dragging, body.ch-dragging * { cursor: grabbing !important; user-select:
 }
 
 /* COPV Press Tool, script layout (copv-press-script.js) */
-.press-boxes.press-boxes-two { grid-template-columns: repeat(2, 1fr); }
-.press-box-input .mono { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
+.press-win .bb-grid.press-grid-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .press-note { margin-top: 8px; font-size: var(--fs-2xs); color: var(--text-faint); line-height: 1.3; }
 
 /* The hold point's PROCEED in the sidebar's running-sequence block. */
@@ -3575,3 +3355,331 @@ body.ch-dragging, body.ch-dragging * { cursor: grabbing !important; user-select:
   .crio-table .crio-row { grid-template-columns: 1fr !important; }
   .crio-special { grid-template-columns: 1fr; }
 }
+
+/* ================================================================ OVERVIEW */
+
+/* Five columns, no cards, nothing scrolls: OP rail (ABORT at its foot) |
+   valves + sensors | timers, event log, notifications, PANDA tap |
+   bang-bang | sequences + system.
+   Laid out at 1920 x 1032 and zoomed as one to the window (page-grid.js,
+   fitPage), so the layout never reflows and never needs a scrollbar. */
+.content.overview {
+  padding: 0;
+  overflow: hidden;
+}
+.ov-fit {
+  display: flex;
+  overflow: hidden;
+}
+.ov-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+}
+.ov-tables { flex: 0 0 900px; padding: 12px 16px 12px; border-left: none; }
+.ov-logs { flex: 1 1 320px; background: var(--surface); }
+.ov-bb { flex: 0 0 300px; background: var(--surface); }
+.ov-seq { flex: 0 0 272px; background: var(--surface); }
+.ov-col > .sidebar-section:last-child { border-bottom: none; }
+/* The event log takes what the column has left, between the timers above
+   and the notifications and tap below. */
+.ov-logs > .sidebar-section.grow { flex: 1 1 0; min-height: 120px; }
+.ov-bb > .sidebar-section { padding: 12px 14px; }
+/* The column has the height, so the cards take it: a bigger hero, bigger
+   boxes and buttons, more air. Overview only; the sidebar keeps its size. */
+.ov-bb .bb-card { padding: 12px 0 14px; }
+.ov-bb .bb-card:first-child { padding-top: 2px; }
+.ov-bb .bb-name { font-size: 17px; }
+.ov-bb .bb-sub { font-size: var(--fs-md); }
+.ov-bb .bb-readout { margin: 10px 0 3px; }
+.ov-bb .bb-readout .now { font-size: 42px; }
+.ov-bb .bb-readout .tgt { font-size: var(--fs-base); }
+.ov-bb .bb-readout .out { font-size: var(--fs-base); }
+.ov-bb .bb-compare { font-size: var(--fs-md); margin-bottom: 8px; }
+.ov-bb .bb-track { height: 6px; margin-bottom: 12px; }
+.ov-bb .bb-grid { gap: 8px 10px; margin-bottom: 10px; }
+.ov-bb .bb-card .field { font-size: var(--fs-sm); margin-bottom: 4px; }
+.ov-bb .bb-card input[type="number"] { padding: 6px 8px; font-size: var(--fs-lg); }
+.ov-bb .bb-ro { padding: 7px 9px; font-size: var(--fs-lg); }
+.ov-bb .bb-checks { margin-bottom: 12px; }
+.ov-bb .bb-config-actions { margin-bottom: 10px; }
+.ov-bb .bb-card .btn.sm { padding: 7px 12px; font-size: var(--fs-md); }
+.ov-bb .bb-card .toggle.lg { padding: 10px 12px; font-size: var(--fs-md); }
+.ov-bb .bb-card .toggle.lg .track { width: 44px; height: 24px; }
+.ov-bb .bb-card .toggle.lg .track::after { width: 16px; height: 16px; top: 3px; left: 3px; }
+.ov-bb .bb-card .toggle.lg input:checked + .track::after { transform: translateX(20px); }
+.ov-bb .bb-overrides { gap: 8px; margin-top: 10px; }
+.ov-bb .bb-overrides .btn { padding: 9px 12px; }
+/* There is no sidebar column to fold. */
+.overview .bb-col-toggle { display: none; }
+
+/* ---- OP rail. Circles joined by wide bars: filled = complete, the enlarged
+   gold ring = in progress (gold: "where you are"), outline = not started. */
+.op-rail {
+  flex: 0 0 150px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+.op-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 4px 14px;
+}
+.op-gear { width: 26px; height: 26px; }
+.op-gear[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+.op-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 10px 8px 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+/* The OPs share the rail's whole height evenly (the bars grow with them);
+   rows only shrink, and then scroll, when there are too many to fit. */
+.op {
+  --dot-col: 28px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-height: 26px;
+}
+/* The rail is drawn as one outlined channel: every bar and circle is laid
+   down twice -- a solid outer shape (z 1) and its hollow inside (z 3) -- so the
+   insides of all the not-yet-done OPs run together with no seams. A done OP
+   fills its inside, which makes that stretch one solid bar. */
+.op-list { isolation: isolate; }
+.op-rail { --op-line: var(--text-muted); --op-hole: var(--surface); }
+[data-theme="dark"] .op-rail { --op-line: var(--text); }
+.op::before, .op::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  height: 100%;
+  background: var(--op-line);
+}
+.op::before { left: calc(var(--dot-col) / 2 - 5px); width: 10px; z-index: 1; }
+.op::after { left: calc(var(--dot-col) / 2 - 3px); width: 6px; z-index: 3; background: var(--op-hole); }
+.op:last-child::before, .op:last-child::after { display: none; }
+.op[data-state="complete"]::after { background: var(--op-line); }
+.op-dot {
+  position: relative;
+  flex: none;
+  width: var(--dot-col);
+  height: var(--dot-col);
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.op-dot:disabled { cursor: default; }
+.op-dot:focus-visible { outline: 1px solid var(--gold); outline-offset: 1px; border-radius: 50%; }
+.op-dot::before, .op-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 50%;
+}
+.op-dot::before { width: 18px; height: 18px; z-index: 1; background: var(--op-line); }
+/* z 4: above every bar's inside, including the OP's own outgoing bar (.op::after paints after the dot). */
+.op-dot::after { width: 14px; height: 14px; z-index: 4; background: var(--op-hole); }
+.op[data-state="complete"] .op-dot::after { background: var(--op-line); }
+/* In progress: enlarged, gold ring around a gold core. */
+/* One element, not two stacked circles: the Overview's fractional fit zoom
+   rounds two boxes to different pixels, which drew the core off-centre. z 5
+   puts it over every bar. */
+.op[data-state="active"] .op-dot::before {
+  width: 28px;
+  height: 28px;
+  z-index: 5;
+  background: var(--gold);
+  box-shadow: inset 0 0 0 2px var(--gold), inset 0 0 0 5px var(--op-hole);
+}
+.op[data-state="active"] .op-dot::after { display: none; }
+.op-name {
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-base);
+  color: var(--text-muted);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.op-name:hover { color: var(--text); }
+.op[data-state="active"] .op-name { color: var(--text); font-weight: 600; }
+.op-input { flex: 1 1 auto; min-width: 0; width: 0; padding: 3px 5px; font-size: var(--fs-md); }
+.op-del { flex: none; width: 22px; height: 22px; }
+.op-tools { display: grid; gap: 6px; padding: 0 10px 10px 12px; }
+.op-tools:empty { display: none; }
+.op-tools .btn { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.ov-seq > .sidebar-section.pinned { padding: 12px; }
+
+/* ---- tables: dense hairline rows, eyebrow heads, tabular numbers in fixed slots */
+.ov-section + .ov-section { margin-top: 16px; }
+.ov-section > .section-title { margin-bottom: 2px; }
+.group-count { font-weight: 400; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.ov-split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+
+.ov-table { background: transparent; border-radius: 0; overflow: visible; }
+.ov-table thead th {
+  position: static;
+  padding: 4px 8px;
+  background: none;
+  font-family: var(--font);
+  font-weight: 600;
+  font-stretch: 75%;
+  border-bottom-color: var(--border);
+}
+.ov-table thead th.num, .ov-table td.num { text-align: right; }
+.ov-table tbody th {
+  position: static;
+  padding: 8px 8px 2px;
+  background: none;
+  font-weight: 600;
+  font-stretch: 75%;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--border);
+}
+.ov-table td { height: 22px; padding: 1px 8px; font-size: var(--fs-base); line-height: 18px; }
+.ov-table tr:last-child td { border-bottom: 1px solid var(--border); }
+.ov-table td.num { font-weight: 400; font-variant-numeric: tabular-nums; }
+.ov-tag {
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
+  color: var(--text-muted);
+}
+.ov-units { display: inline-block; width: 3.2ch; margin-left: 4px; text-align: left; font-size: var(--fs-sm); color: var(--text-faint); }
+.ov-val { display: inline-block; text-align: right; font-weight: 600; }
+.ov-rate { font-size: var(--fs-sm); color: var(--text-faint); }
+.ov-status { font-size: var(--fs-xs); font-weight: 600; font-stretch: 75%; letter-spacing: .08em; }
+.ov-status.st-ok { color: var(--ok); }
+.ov-table td.ov-state { padding-top: 1px; padding-bottom: 1px; }
+
+/* The valve's own colour: a 4 x 14 tag before its channel. */
+.ov-ch { font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.v-color { display: inline-block; width: 4px; height: 14px; margin-right: 8px; vertical-align: -2px; border-radius: 1px; }
+
+/* The valve's state is the control: CLOSED neutral, OPEN in the ok tint, a
+   live hazard in danger, bang-bang in warn. */
+.ov-valve {
+  width: 100%;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 87.5%;
+  letter-spacing: .08em;
+  cursor: pointer;
+}
+.ov-valve:hover:not(:disabled) { border-color: var(--text-faint); color: var(--text); }
+.ov-valve:disabled { opacity: .45; cursor: not-allowed; }
+.ov-valve:focus-visible { outline: 1px solid var(--text-muted); outline-offset: 1px; }
+.ov-valve .v-lock svg { display: block; }
+.ov-valve[data-state="open"] {
+  background: var(--ok-bg);
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  color: var(--ok);
+}
+.ov-valve[data-hazard="true"][data-state="open"] { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
+/* Owned by a live bang-bang loop: yellow for as long as it is, with no claim
+   about open or closed. Full strength, not dimmed like a locked valve. */
+.ov-valve[data-bb="true"] {
+  background: var(--warn-bg);
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+  color: var(--warn);
+}
+.ov-valve[data-bb="true"]:disabled { opacity: 1; }
+/* On a live loop's side (indicateValves): yellow edge, real state still shown. */
+.ov-valve[data-bb-side="true"] { border-color: var(--warn); }
+
+/* ---- system status: label left, value right */
+.ov-kv { width: 100%; border-collapse: collapse; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.ov-kv th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--text-muted);
+  padding: 1px 10px 1px 0;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.ov-kv th.sub { padding-left: 10px; color: var(--text-faint); font-size: var(--fs-sm); }
+.ov-kv td { text-align: right; color: var(--text); padding: 1px 0; overflow-wrap: anywhere; }
+.ov-kv td.st-ok { color: var(--ok); }
+.ov-kv td.st-warn { color: var(--warn); }
+.ov-kv td.st-danger { color: var(--danger); font-weight: 600; }
+.ov-kv td.st-stale { color: var(--text-faint); }
+
+/* ---- Timers & leak checks, top of the log column (timers.js timerSection).
+   Presets in one row; the list scrolls inside itself past four leak checks,
+   the event log under it shrinks to make room. */
+.ov-timers .section-title { margin-bottom: 4px; }
+.tm-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+.tm-presets .eyebrow { margin: 0 4px 0 0; }
+.tm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 440px;   /* four leak-check cards */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tm-list > * { flex: none; }
+.tm-list .empty-note { padding: 2px 0; text-align: left; }
+
+/* ---- Notifications: where the toasts land on the Overview (util.js
+   toastsInto). A short log: time, the kind's shape, the message. */
+.ov-notes .note-list { flex: none; height: 96px; }
+.note-line { align-items: baseline; }
+.note-line .toast-shape svg { width: 8px; height: 8px; }
+.note-line[data-kind="error"] .lm { color: var(--danger); }
+.note-line[data-kind="warn"] .lm { color: var(--warn); }
+.note-list:empty::before { content: "Nothing yet"; display: block; padding: 0 8px; color: var(--text-faint); }
+
+/* ---- PANDA tap, under the event log */
+.ov-tap .section-title .toggle { text-transform: none; letter-spacing: 0; font-stretch: 100%; font-weight: 400; color: var(--text-muted); }
+.ov-tap .empty-note { padding: 4px 0; text-align: left; }
+.tap-list {
+  height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 2px 0;
+}
+.tap-line { display: flex; gap: 8px; padding: 0 8px; color: var(--text-muted); }
+.tap-line .lt { flex: none; color: var(--text-faint); font-stretch: 87.5%; }
+.tap-line .td { flex: none; width: 2.5ch; color: var(--text-faint); font-weight: 600; font-stretch: 75%; }
+.tap-line .lm { min-width: 0; white-space: pre-wrap; word-break: break-all; }
+.tap-line[data-dir="tx"] .lm { color: var(--text); }
+.tap-drop { color: var(--warn); }

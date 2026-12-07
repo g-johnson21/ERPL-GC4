@@ -24,7 +24,7 @@
 
 .pid-stage {
   position: relative;
-  height: calc(100vh - var(--header-h) - 32px);
+  height: calc(100vh / var(--tab-zoom, 1) - var(--header-h) - 32px);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   /* The same plain page ground as every other screen: the drawing is

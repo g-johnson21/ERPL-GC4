@@ -14,8 +14,9 @@ import {
 } from './pid-symbols.js';
 import { WINDOWS, windowChips, tracePath, drawTrace, statusColor, cssVar, windowed } from './spark.js';
 import { attachValveTip } from './valve-tip.js';
+import { tabZoom, cssRect } from './tab-zoom.js';
 
-const content = await bootPage('pid');
+const content = await bootPage('pid', { log: 'warnings' });
 fitSidebar();
 const P = bus.config.pid;
 
@@ -524,8 +525,8 @@ function closeHoverCard(sensor) {
 function placeHoverCard() {
   const tile = document.getElementById(`pi-${hover.sensor.id}`)?.querySelector('.pid-tile');
   if (!tile) return;
-  const s = stage.getBoundingClientRect();
-  const t = tile.getBoundingClientRect();
+  const s = cssRect(stage);
+  const t = cssRect(tile);
   const cw = hover.node.offsetWidth, ch = hover.node.offsetHeight;
   let x = t.right - s.left + 10;
   if (x + cw > s.width - 8) x = t.left - s.left - cw - 10;
@@ -791,9 +792,9 @@ function openRegulatorPopover(id, event) {
   // Keep a click inside the popover from reaching the stage's pan handler.
   pop.addEventListener('pointerdown', (e) => e.stopPropagation());
 
-  const r = stage.getBoundingClientRect();
-  const x = (event?.clientX ?? r.left + r.width / 2) - r.left;
-  const y = (event?.clientY ?? r.top + r.height / 2) - r.top;
+  const r = cssRect(stage), z = tabZoom();
+  const x = (event ? event.clientX / z : r.left + r.width / 2) - r.left;
+  const y = (event ? event.clientY / z : r.top + r.height / 2) - r.top;
   pop.style.left = `${Math.min(x + 12, r.width - 240)}px`;
   pop.style.top = `${Math.min(y + 12, r.height - 120)}px`;
   stage.append(pop);

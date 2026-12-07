@@ -22,8 +22,9 @@
 import { bus } from './bus.js';
 import { bootPage } from './chrome.js';
 import { $, el, clear, icon, fmtValue, fmtRate, valueWidthCh, toast } from './util.js';
-import { WINDOWS, drawTrace, statusColor, cssVar, windowChips } from './spark.js';
+import { WINDOWS, drawTraces, statusColor, cssVar, windowChips } from './spark.js';
 import * as DL from './data-layout.js';
+import { tabZoom, cssRect } from './tab-zoom.js';
 
 const content = await bootPage('data', { sidebar: false });
 
@@ -295,7 +296,7 @@ const sparkView = new WeakMap(); // canvas -> view, for the hover readout
 function build() {
   const host = $('#data-body');
   cancelDrag();
-  closeColorPicker();
+  closePop();
   clear(host);
   views = [];
   panelTares = [];
@@ -542,8 +543,10 @@ function panelTools(panel) {
 function itemNode(panel, item, ctx) {
   const sensor = ctx.sensorById.get(item.id);
   const size = DL.itemSize(panel, item);
-  const view = size === 'compact' ? sensorRow(sensor) : sensorCard(sensor, size);
-  views.push(view);
+  const view = item.with?.length
+    ? combinedCard(DL.itemChannels(item).map((id) => ctx.sensorById.get(id)), size, panel, item)
+    : size === 'compact' ? sensorRow(sensor) : sensorCard(sensor, size);
+  views.push(view, ...(view.entries || []));
   const node = view.node;
   node.dataset.sensor = sensor.id;
   if (editing) {
@@ -557,13 +560,28 @@ function itemNode(panel, item, ctx) {
 function itemTools(panel, item, size) {
   const set = (s) => commit(DL.setItemSize(layout, renderedGroups, panel.id, item.id, s));
   const dup = DL.placements(layout, item.id) > 1;
+  const combined = !!item.with?.length;
   return el('div.item-tools', {},
-    el('button.lb-btn.color-btn', {
+    // A combined graph's colours are on its legend, one per line.
+    combined ? null : el('button.lb-btn.color-btn', {
       title: `Line colour for ${item.id}`,
       'aria-label': `Line colour for ${item.id}`,
       'aria-haspopup': 'dialog',
       onclick: (e) => openColorPicker(e.currentTarget, item.id),
     }, el('span.cp-dot')),
+    el('button.lb-btn', {
+      title: `Add a channel to this graph (or drag one plot onto another to combine them)`,
+      'aria-label': `Add a channel to the ${item.id} graph`,
+      'aria-haspopup': 'dialog',
+      text: '+',
+      onclick: (e) => openAddChannel(e.currentTarget, panel, item),
+    }),
+    combined ? el('button.lb-btn', {
+      title: 'Split this graph back into one plot per channel',
+      'aria-label': `Split the ${item.id} graph into separate plots`,
+      text: 'Split',
+      onclick: () => commit(DL.splitItem(layout, renderedGroups, panel.id, item.id)),
+    }) : null,
     el('div.seg.xs', {},
       [['large', 'L'], ['card', 'C'], ['compact', '≡']].map(([s, label]) => el('button', {
         class: size === s ? 'active' : '', text: label, title: `Show ${item.id} ${s === 'compact' ? 'as a compact line' : `as a ${s} card`}`,
@@ -738,6 +756,61 @@ function sensorCard(sensor, size = 'card') {
     ),
     canvas
   );
+  return v;
+}
+
+/**
+ * A combined graph: several channels overlaid on one plot. The title row is a
+ * legend, an entry per line -- swatch, name, faint tag, live reading -- and
+ * each entry is a view of its own for the reading, alarm state and TARE, so
+ * update() treats it like any other. The graph view draws the canvas.
+ *
+ * In Customize, an entry's swatch opens that channel's colour picker and its
+ * X splits the channel back out into a plot of its own.
+ */
+function combinedCard(sensors, size, panel, item) {
+  const canvas = el('canvas.s-spark', { title: '' });
+  const v = { kind: 'multi', sensors, canvas, entries: [] };
+  sparkView.set(canvas, v);
+  const legend = el('div.s-legend');
+  for (const s of sensors) {
+    const e = {
+      sensor: s, kind: 'entry', graph: v,
+      num: el('span.s-num', { style: { minWidth: `${valueWidthCh(s)}ch` }, text: '––––' }),
+      rate: null,
+      daq: el('span.s-daq.hidden'),
+      ...tareControls(s),
+    };
+    e.node = el('span.lg-entry', { dataset: { status: 'stale', ...(s.board && { board: 'true' }) } },
+      editing
+        ? el('button.lg-swatch.lg-swatch-btn', {
+          type: 'button',
+          title: `Line colour for ${s.id}`,
+          'aria-label': `Line colour for ${s.id}`,
+          'aria-haspopup': 'dialog',
+          onclick: (ev) => openColorPicker(ev.currentTarget, s.id),
+        })
+        : el('span.lg-swatch'),
+      el('span.lg-name', { text: s.name }),
+      el('span.s-id', { text: s.id }),
+      e.daq,
+      el('span.lg-value', {}, e.num, el('span.s-units', { text: s.units })),
+      e.tb, e.tx,
+      editing
+        ? el('button.lb-btn.lg-split', {
+          type: 'button',
+          title: `Split ${s.id} out into a plot of its own`,
+          'aria-label': `Split ${s.id} out of this graph`,
+          text: '✕',
+          onclick: () => commit(DL.splitItem(layout, renderedGroups, panel.id, item.id, s.id)),
+        })
+        : null
+    );
+    v.entries.push(e);
+    legend.append(e.node);
+  }
+  v.node = el('div.sensor-card.multi', { class: size === 'large' ? 'sz-large' : '' }, legend, canvas);
+  setGraphCss(v);
   return v;
 }
 
@@ -949,6 +1022,7 @@ function update() {
   // One computation per sensor however many times it is drawn.
   const memo = new Map();
   for (const v of views) {
+    if (v.kind === 'multi') { drawSpark(v); continue; }
     const sensor = v.sensor;
     let m = memo.get(sensor.id);
     if (!m) {
@@ -964,8 +1038,10 @@ function update() {
     }
 
     v.node.dataset.status = m.status;
-    v.rate.textContent = m.rate.text;
-    v.rate.dataset.dir = m.rate.dir;
+    if (v.rate) {
+      v.rate.textContent = m.rate.text;
+      v.rate.dataset.dir = m.rate.dir;
+    }
     if (v.min) {
       v.min.textContent = fmtValue(m.stats.min, sensor.decimals);
       v.max.textContent = fmtValue(m.stats.max, sensor.decimals);
@@ -981,7 +1057,7 @@ function update() {
         + `min ${fmtValue(m.stats.min, sensor.decimals)} · max ${fmtValue(m.stats.max, sensor.decimals)} `
         + `${sensor.units} over ${windowSeconds}s\n${channelTitle(sensor)}`;
     }
-    drawSpark(v, m.status);
+    if (v.canvas) drawSpark(v, m.status);
   }
   const head = $('#trend-head');
   if (head) head.textContent = `Trend · ${windowLabel()}`;
@@ -1041,22 +1117,67 @@ function windowStats(id, seconds) {
 // --------------------------------------------------------------- sparkline --
 
 function drawSpark(view, status) {
-  // No grid and no fill: the trace alone, in the alarm colour when out of
+  // No fill: the trace over a faint grid, in the alarm colour when out of
   // limits. Short traces (table rows, compact lines) get no marker labels,
   // which would sit on top of them.
-  const short = view.kind !== 'card';
+  const short = view.kind !== 'card' && view.kind !== 'multi';
   const hovered = hover?.view === view;
-  const alarm = status === 'warn' || status === 'danger';
-  const sample = drawTrace(view.canvas, bus.history.get(view.sensor.id), windowSeconds, {
-    color: alarm ? statusColor(status) : lineColor(view.sensor.id),
-    // A plot gets a sparse left axis and a faint baseline; lines and table
-    // rows are too short to carry them.
+  const sensors = view.sensors || [view.sensor];
+  const chosen = view.sensors ? graphColors(view.sensors) : [undefined];
+  // Alarm colour is per line: one channel out of limits in a combined graph
+  // turns its own line, not its neighbours'.
+  const lines = sensors.map((s, i) => {
+    const st = view.sensors ? bus.sensorStatus(s.id) : status;
+    const alarm = st === 'warn' || st === 'danger';
+    return { series: bus.history.get(s.id), color: alarm ? statusColor(st) : lineColor(s.id, chosen[i]), unit: s.units };
+  });
+  const samples = drawTraces(view.canvas, lines, windowSeconds, {
+    // A plot gets value labels in a left gutter, time labels under it, and
+    // axis lines (no grid behind the trace); lines and table rows are too
+    // short to carry them and stay sparklines.
     yAxis: short ? null : cssVar('--text-faint'),
-    baseline: short ? null : cssVar('--border'),
+    timeAxis: !short,
+    baseline: short ? null : cssVar('--border-strong'),
+    bands: short ? null : deadbandBands(sensors, chosen),
     markers: showValves ? valveMarkers(!short) : null,
     cursor: hovered ? { t: hoverTime() } : null,
   });
-  if (hovered) showHoverTip(view.sensor, sample);
+  if (hovered) showHoverTip(sensors, samples, lines.map((l) => l.color));
+}
+
+/**
+ * The regulating band (setpoint ± deadband, GC-4's half-band) of the one
+ * enabled loop watching a channel: a bang-bang controller on its DAQ PT or on
+ * its board's own PT, or the ground GN2 loop. The applied values from the
+ * snapshot, never a field still being edited. Two loops on one channel is
+ * ambiguous, so it gets none.
+ */
+function deadband(id) {
+  const s = bus.state;
+  const found = [];
+  for (const c of bus.config.bangbang || []) {
+    const rt = s?.controllers?.[c.id];
+    if (rt?.enabled && (c.sensor === id || c.boardSensor?.id === id)) found.push(rt);
+  }
+  if (s?.gn2Press?.enabled && s.gn2Press.sensor === id) found.push(s.gn2Press);
+  const rt = found.length === 1 ? found[0] : null;
+  if (!rt || !Number.isFinite(rt.setpoint) || !(rt.deadband > 0)) return null;
+  return { lo: rt.setpoint - rt.deadband, hi: rt.setpoint + rt.deadband };
+}
+
+/**
+ * Bands for a plot. One band (or the same band on every line, e.g. a tank's
+ * DAQ and board PTs combined) is shaded in --info; different bands on one
+ * graph each take their line's colour, so it is clear whose band is whose.
+ */
+function deadbandBands(sensors, chosen) {
+  const bands = sensors.map((s, i) => {
+    const b = deadband(s.id);
+    return b && { ...b, unit: s.units, color: lineColor(s.id, chosen[i]) };
+  }).filter(Boolean);
+  const same = bands.every((b) => b.lo === bands[0].lo && b.hi === bands[0].hi && b.unit === bands[0].unit);
+  if (same) return bands.slice(0, 1).map((b) => ({ ...b, color: cssVar('--info') }));
+  return bands;
 }
 
 // ------------------------------------------------------------ line colour --
@@ -1071,18 +1192,94 @@ function lineColor(id, c = presets?.colors?.[id]) {
   return !c ? cssVar('--trace') : c.startsWith('#') ? c : cssVar(`--${c}`, cssVar('--trace'));
 }
 
+/** Stored colours for a combined graph's lines, with distinct defaults filled in. */
+const graphColors = (sensors) => DL.graphColors(sensors.map((s) => s.id), presets?.colors);
+
+function setGraphCss(v) {
+  const cs = graphColors(v.sensors);
+  v.entries.forEach((e, i) => e.node.style.setProperty('--line', lineCss(e.sensor.id, cs[i])));
+}
+
+/** After a colour change: every swatch on the page, graphs' auto colours included. */
+function refreshLineCss() {
+  for (const v of views) {
+    if (v.kind === 'multi') setGraphCss(v);
+    else if (v.kind !== 'entry') v.node.style.setProperty('--line', lineCss(v.sensor.id));
+  }
+}
+
+/**
+ * A small popover beside `btn` (colour picker, add channel). Closes on its X,
+ * a click outside it, or a rebuild -- never on Esc, which is ABORT on every page.
+ */
+let openPop = null;
+function showPop(btn, label, fill) {
+  closePop();
+  const pop = el('div.color-pop', { role: 'dialog', 'aria-label': label });
+  fill(pop);
+  document.body.append(pop);
+  const r = cssRect(btn), z = tabZoom();
+  const left = Math.min(r.left, innerWidth / z - pop.offsetWidth - 8);
+  const top = r.bottom + 4 + pop.offsetHeight > innerHeight / z ? r.top - 4 - pop.offsetHeight : r.bottom + 4;
+  Object.assign(pop.style, { left: `${Math.max(4, left)}px`, top: `${Math.max(4, top)}px` });
+  const outside = (e) => { if (!pop.contains(e.target) && !btn.contains(e.target)) closePop(); };
+  document.addEventListener('pointerdown', outside, true);
+  openPop = { pop, btn, outside };
+  return pop;
+}
+
+function closePop() {
+  if (!openPop) return;
+  const { pop, btn, outside } = openPop;
+  openPop = null;
+  document.removeEventListener('pointerdown', outside, true);
+  const hadFocus = pop.contains(document.activeElement);
+  pop.remove();
+  if (hadFocus && btn.isConnected) btn.focus();
+}
+
+const popHead = (text) => el('div.cp-head', {},
+  el('span', { text }),
+  el('button.lb-btn', { type: 'button', 'aria-label': 'Close', title: 'Close', text: '✕', onclick: closePop }));
+
+/**
+ * Add a channel to a graph, for the keyboard (dragging a plot onto another
+ * does the same). The channel is added as a copy: it also stays where it was,
+ * unless that was another plot in this same panel.
+ */
+function openAddChannel(btn, panel, item) {
+  const inGraph = new Set(DL.itemChannels(item));
+  const pop = showPop(btn, `Add a channel to the ${item.id} graph`, (node) => {
+    const sel = el('select.cp-select', { 'aria-label': 'Channel to add' },
+      renderedGroups.map((g) => {
+        const opts = g.sensors.filter((s) => !inGraph.has(s.id));
+        return opts.length ? el('optgroup', { label: g.label || g.id },
+          opts.map((s) => el('option', { value: s.id, text: `${s.id} · ${s.name} (${s.units})` }))) : null;
+      }));
+    node.append(
+      popHead('Add to graph'),
+      sel,
+      el('button.lb-btn.cp-add', {
+        type: 'button',
+        text: 'Add',
+        onclick: () => commit(DL.mergeItem(layout, renderedGroups, {
+          sensorId: sel.value, toPanel: panel.id, targetId: item.id, copy: true,
+        })),
+      }));
+  });
+  pop.querySelector('select')?.focus();
+}
+
 /**
  * The colour popover, from a channel's tools in Customize. Closes on its X or
  * a click outside it -- never on Esc, which is ABORT on every page.
  */
-let colorPop = null;
 function openColorPicker(btn, id) {
-  closeColorPicker();
-  const pop = el('div.color-pop', { role: 'dialog', 'aria-label': `Line colour for ${id}` });
+  let pop;
   const pick = (c) => {
     presets = DL.setChannelColor(presets, id, c);
     savePresets();
-    for (const v of views) if (v.sensor.id === id) v.node.style.setProperty('--line', lineCss(id));
+    refreshLineCss();
     update();
     render();
     pop.querySelector('.cp-swatch.active')?.focus();
@@ -1101,9 +1298,7 @@ function openColorPicker(btn, id) {
     const now = lineColor(id);
     clear(pop);
     pop.append(...[
-      el('div.cp-head', {},
-        el('span', { text: `${id} line` }),
-        el('button.lb-btn', { type: 'button', 'aria-label': 'Close', title: 'Close', text: '✕', onclick: closeColorPicker })),
+      popHead(`${id} line`),
       el('div.cp-row', {},
         swatch(null, 'Default'),
         DL.COLOR_PRESETS.map((c) => swatch(c, `Preset ${c.replace('series-', '')}`))),
@@ -1120,26 +1315,8 @@ function openColorPicker(btn, id) {
         el('span', { text: 'Custom…' })),
     ].filter(Boolean));
   };
-  render();
-  document.body.append(pop);
-  const r = btn.getBoundingClientRect();
-  const left = Math.min(r.left, innerWidth - pop.offsetWidth - 8);
-  const top = r.bottom + 4 + pop.offsetHeight > innerHeight ? r.top - 4 - pop.offsetHeight : r.bottom + 4;
-  Object.assign(pop.style, { left: `${Math.max(4, left)}px`, top: `${Math.max(4, top)}px` });
-  const outside = (e) => { if (!pop.contains(e.target) && !btn.contains(e.target)) closeColorPicker(); };
-  document.addEventListener('pointerdown', outside, true);
-  colorPop = { pop, btn, outside };
+  pop = showPop(btn, `Line colour for ${id}`, (node) => { pop = node; render(); });
   (pop.querySelector('.cp-swatch.active') || pop.querySelector('.cp-swatch'))?.focus();
-}
-
-function closeColorPicker() {
-  if (!colorPop) return;
-  const { pop, btn, outside } = colorPop;
-  colorPop = null;
-  document.removeEventListener('pointerdown', outside, true);
-  const hadFocus = pop.contains(document.activeElement);
-  pop.remove();
-  if (hadFocus && btn.isConnected) btn.focus();
 }
 
 // -------------------------------------------------------- valve actuations --
@@ -1203,17 +1380,18 @@ function onSparkMove(e) {
   const canvas = e.target.closest?.('canvas.s-spark, canvas.t-spark, canvas.r-spark');
   const view = canvas && sparkView.get(canvas);
   if (!view) { clearHover(); return; }
-  const r = canvas.getBoundingClientRect();
+  // All in CSS px: plotLeft/plotRight are, and the tooltip is placed in them.
+  const r = cssRect(canvas), z = tabZoom();
   if (!r.width) return;
   const prev = hover?.view;
-  const x0 = canvas.plotLeft || 0;   // left axis gutter, set by drawTrace
-  const pw = Math.max(1, r.width - x0);
+  const x0 = canvas.plotLeft || 0;   // axis gutters, set by drawTraces
+  const pw = Math.max(1, r.width - x0 - (canvas.plotRight || 0));
   hover = {
     view,
-    frac: Math.min(1, Math.max(0, (e.clientX - r.left - x0) / pw)),
+    frac: Math.min(1, Math.max(0, (e.clientX / z - r.left - x0) / pw)),
     width: pw,
-    x: e.clientX,
-    y: e.clientY,
+    x: e.clientX / z,
+    y: e.clientY / z,
   };
   if (prev && prev !== view) redraw(prev);
   redraw(view);
@@ -1228,21 +1406,33 @@ function clearHover() {
 }
 
 function redraw(view) {
-  if (views.includes(view)) drawSpark(view, bus.sensorStatus(view.sensor.id));
+  if (views.includes(view)) drawSpark(view, view.sensor ? bus.sensorStatus(view.sensor.id) : null);
 }
 
-function showHoverTip(sensor, sample) {
+/** The readout: one channel's sample, or every line of a combined graph at the hairline. */
+function showHoverTip(sensors, samples, colors) {
   hoverTip ??= document.body.appendChild(el('div.spark-tip', { role: 'tooltip' }));
+  const sample = samples?.find(Boolean);
   if (!sample) { hoverTip.hidden = true; return; }
   clear(hoverTip);
   const ago = (Date.now() - sample.t) / 1000;
-  hoverTip.append(
-    el('div.st-name', {}, el('span.st-tag', { text: sensor.id }), el('span', { text: sensor.name })),
-    el('div.st-value', {},
-      el('b', { text: fmtValue(sample.v, sensor.decimals) }),
-      el('span', { text: ` ${sensor.units}` })),
-    el('div.st-time', { text: `${ago < 0.05 ? 'now' : `${ago.toFixed(1)} s ago`} · ${clockTime(sample.t)}` })
-  );
+  const time = el('div.st-time', { text: `${ago < 0.05 ? 'now' : `${ago.toFixed(1)} s ago`} · ${clockTime(sample.t)}` });
+  if (sensors.length === 1) {
+    const [sensor] = sensors;
+    hoverTip.append(
+      el('div.st-name', {}, el('span.st-tag', { text: sensor.id }), el('span', { text: sensor.name })),
+      el('div.st-value', {},
+        el('b', { text: fmtValue(sample.v, sensor.decimals) }),
+        el('span', { text: ` ${sensor.units}` })),
+      time);
+  } else {
+    hoverTip.append(...sensors.map((s, i) => el('div.st-line', { style: { '--sw': colors[i] } },
+      el('i.st-sw'),
+      el('span.st-tag', { text: s.id }),
+      el('span.st-value', {},
+        el('b', { text: samples[i] ? fmtValue(samples[i].v, s.decimals) : '––' }),
+        el('span', { text: ` ${s.units}` })))), time);
+  }
 
   // Valves that moved within a few pixels of the hairline: close enough that
   // the eye would attribute that marker to this spot on the trace.
@@ -1259,9 +1449,9 @@ function showHoverTip(sensor, sample) {
 
   hoverTip.hidden = false;
   // Beside the pointer, flipped to the other side near the window's edges.
-  const tw = hoverTip.offsetWidth, th = hoverTip.offsetHeight;
-  const left = hover.x + 14 + tw > innerWidth ? hover.x - 14 - tw : hover.x + 14;
-  const top = hover.y + 14 + th > innerHeight ? hover.y - 10 - th : hover.y + 14;
+  const tw = hoverTip.offsetWidth, th = hoverTip.offsetHeight, z = tabZoom();
+  const left = hover.x + 14 + tw > innerWidth / z ? hover.x - 14 - tw : hover.x + 14;
+  const top = hover.y + 14 + th > innerHeight / z ? hover.y - 10 - th : hover.y + 14;
   hoverTip.style.left = `${Math.max(4, left)}px`;
   hoverTip.style.top = `${Math.max(4, top)}px`;
 }
@@ -1303,9 +1493,10 @@ function moveDrag(e) {
     drag.dy = Math.min(drag.y0 - r.top, 20);
     drag.ghost = el('div.dash-ghost', {},
       el('span', { text: drag.kind === 'item'
-        ? `${drag.spec.sensorId} · ${drag.node.querySelector('.s-name, .r-name')?.textContent ?? ''}`
+        ? `${drag.spec.sensorId} · ${drag.node.querySelector('.s-name, .r-name, .lg-name')?.textContent ?? ''}`
         : drag.node.querySelector('.col-label, .panel-title')?.textContent || drag.node.querySelector('.panel-title')?.value || 'Panel' }),
-      el('b.dg-copy', { text: '+ copy' }));
+      el('b.dg-copy', { text: '+ copy' }),
+      el('b.dg-merge', { text: '→ combine' }));
     document.body.append(drag.ghost);
     drag.node.classList.add('dragging');
     document.body.classList.add('dash-dragging');
@@ -1313,7 +1504,8 @@ function moveDrag(e) {
   e.preventDefault();
   drag.copy = e.ctrlKey || e.altKey;
   drag.ghost.classList.toggle('copy', drag.kind === 'item' && drag.copy);
-  drag.ghost.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px)`;
+  const z = tabZoom();
+  drag.ghost.style.transform = `translate(${(e.clientX - drag.dx) / z}px, ${(e.clientY - drag.dy) / z}px)`;
   autoScroll(e.clientY);
   if (drag.kind === 'item') showItemMarker(e.clientX, e.clientY);
   else showPanelMarker(e.clientX, e.clientY);
@@ -1339,7 +1531,11 @@ function dropDrag(e) {
   window.addEventListener('click', swallowClick, { capture: true, once: true });
   setTimeout(() => window.removeEventListener('click', swallowClick, true), 0);
 
-  if (d.kind === 'item' && target?.panel) {
+  if (d.kind === 'item' && d.merge) {
+    commit(DL.mergeItem(layout, renderedGroups, {
+      sensorId: d.spec.sensorId, fromPanel: d.spec.fromPanel, toPanel: d.merge.panel, targetId: d.merge.id, copy,
+    }));
+  } else if (d.kind === 'item' && target?.panel) {
     commit(DL.moveItem(layout, renderedGroups, {
       sensorId: d.spec.sensorId, fromPanel: d.spec.fromPanel, toPanel: target.panel,
       beforeId: target.before || null, copy,
@@ -1366,6 +1562,7 @@ function cancelDrag() {
   document.querySelectorAll('.dash-marker').forEach((m) => m.remove());
   document.querySelectorAll('.lane-slot.over').forEach((m) => m.classList.remove('over'));
   document.querySelectorAll('#data-body .dragging').forEach((n) => n.classList.remove('dragging'));
+  document.querySelectorAll('#data-body .merge-over').forEach((n) => n.classList.remove('merge-over'));
 }
 
 function autoScroll(y) {
@@ -1387,6 +1584,15 @@ function under(x, y) {
 function showItemMarker(x, y) {
   const panel = under(x, y)?.closest('.dash-panel');
   const old = document.querySelector('.dash-marker');
+  // Over the middle of another plot: combine with it rather than land beside it.
+  const onto = under(x, y)?.closest('#data-body [data-sensor]');
+  const r = onto?.getBoundingClientRect();
+  const merge = onto && onto !== drag.node && y > r.top + r.height * 0.25 && y < r.bottom - r.height * 0.25
+    ? onto : null;
+  document.querySelectorAll('#data-body .merge-over').forEach((n) => { if (n !== merge) n.classList.remove('merge-over'); });
+  drag.ghost.classList.toggle('merge', !!merge);
+  drag.merge = merge ? { panel: merge.closest('.dash-panel').dataset.panel, id: merge.dataset.sensor } : null;
+  if (merge) { merge.classList.add('merge-over'); old?.remove(); return; }
   if (!panel) { old?.remove(); return; }
   const cols = [...panel.querySelectorAll('.panel-col')];
   const col = cols.find((c) => { const r = c.getBoundingClientRect(); return x >= r.left && x <= r.right; })

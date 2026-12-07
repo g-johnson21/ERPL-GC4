@@ -20,6 +20,7 @@
 import { bus } from './bus.js';
 import { el, clear, fmtValue, toast, shiftGate, confirmAction } from './util.js';
 import { holdPoint, sequenceStatusLine } from './scripts-model.js';
+import { bbField } from './gn2-card.js';
 
 /** Whether this stand's COPV tool is a script (the cRIO drivers, with a copv_press sequence and a GN2 loop). */
 export function isScriptTool() { return bus.state?.pressStep?.script === true; }
@@ -63,26 +64,22 @@ export function renderScriptWindow(win, { startDrag, onClose }) {
       el('span.press-step-count'),
       el('span.press-grip-fill'),
       el('button.timer-icon-btn', { text: '✕', title: 'Close the tool', 'aria-label': 'Close', onclick: onClose })),
-    el('div.press-body', {},
-      el('div.press-reading', {},
-        el('span.press-reading-label.press-pt'),
-        el('span.press-reading-value'),
-        el('span.press-unit', { text: 'psi' })),
-      el('div.press-delta'),
-      el('div.press-boxes.press-boxes-two', {},
-        el('div.press-box', { dataset: { box: 'target' } },
-          el('span.press-box-label', { text: 'Next Target Pressure' }),
-          el('span.press-box-input', {}, el('span.mono.press-target-value'), el('span.press-unit', { text: 'psi' })),
-          el('span.press-box-sub')),
-        el('div.press-box', { dataset: { box: 'seq' } },
-          el('span.press-box-label', { text: 'Sequence' }),
-          el('span.press-box-input', {}, el('span.mono.press-seq-value')),
-          el('span.press-box-sub'))),
-      el('div.press-status'),
-      el('div.press-actions', {},
-        el('button.btn.press-proceed', { text: 'Start', onclick: (e) => startOrProceed(e) }),
-        el('button.btn.press-stop', { text: 'Stop', onclick: stopRun }),
-        el('button.btn.danger.press-vent', { text: 'Vent', onclick: (e) => vent(e) })),
+    // The bang-bang card's layout, as in copv-press.js: the values are read-only here.
+    el('div.press-body.bb-card', {},
+      el('div.bb-readout', {},
+        el('span.now.press-reading-value', { style: { minWidth: '6ch' } }),
+        el('span.tgt', { text: 'psi' }),
+        el('span.out.press-out', { text: 'OFF', dataset: { tone: 'idle' } })),
+      el('div.bb-compare', {}, el('span.press-pt')),
+      el('div.bb-grid.press-grid-two', {},
+        bbField('Next target · psi', el('span.bb-ro.press-target-value'), { box: 'target', sub: true }),
+        bbField('Sequence', el('span.bb-ro.press-seq-value'), { box: 'seq', sub: true })),
+      el('div.bb-config-actions', {},
+        el('span.bb-config-status.press-status', { role: 'status' }),
+        el('button.btn.sm.bb-push.press-proceed', { text: 'Start', onclick: (e) => startOrProceed(e) })),
+      el('div.bb-overrides', {},
+        el('button.btn.sm.press-stop', { text: 'Stop', onclick: stopRun }),
+        el('button.btn.sm.danger.press-vent', { text: 'Vent', onclick: (e) => vent(e) })),
       el('div.press-note', { text: 'Targets and the step timeout are script parameters: Config > Scripts.' })));
 }
 
@@ -104,16 +101,15 @@ export function tickScriptWindow(win, shiftHeld) {
 
   const target = seq && Number.isFinite(snap.target) && snap.target > 0 ? snap.target : null;
   q('.press-target-value').textContent = target !== null ? fmtValue(target, d) : '––';
-  q('[data-box="target"] .press-box-sub').textContent = target !== null && Number.isFinite(p)
+  q('[data-box="target"] .bb-f-sub').textContent = target !== null && Number.isFinite(p)
     ? `${fmtValue(Math.max(0, target - p), d)} psi to go` : '';
   q('.press-seq-value').textContent = seq ? `T+${seq.t.toFixed(0)} s` : 'idle';
-  q('[data-box="seq"] .press-box-sub').textContent = seq?.line ? `line ${seq.line}` : '';
-
-  const deltaNode = q('.press-delta');
-  deltaNode.textContent = '';
+  q('[data-box="seq"] .bb-f-sub').textContent = seq?.line ? `line ${seq.line}` : '';
 
   const status = q('.press-status');
   const gn2 = bus.state?.gn2Press;
+  const out = q('.press-out');
+  [out.textContent, out.dataset.tone] = point ? ['HOLD', 'ok'] : seq ? ['RUNNING', 'ok'] : gn2?.enabled ? ['HOLDING', 'ok'] : ['OFF', 'idle'];
   if (point) {
     status.textContent = `HOLD · ${point.label}`;
     status.dataset.kind = 'holding';

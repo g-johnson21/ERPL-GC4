@@ -243,6 +243,8 @@ const ICON_PATHS = {
   eyeOff: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 3.5 20 20.5"/>',
   pause: '<rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
   chevronDown: '<path d="M6 9l6 6 6-6"/>',
   chevronRight: '<path d="M9 6l6 6-6 6"/>',
   chevronLeft: '<path d="M15 6l-6 6 6 6"/>',
@@ -258,17 +260,49 @@ export function icon(name, size = 16) {
 
 // ----------------------------------------------------------------- toasts --
 
+/** Kind shapes, as the alerts card's: shape as well as colour. 24-unit box. */
+const TOAST_SHAPES = {
+  error: '<path d="M12 1 23 12 12 23 1 12z"/>',
+  warn: '<path d="M12 2.5 23 21H1z"/>',
+  ok: '<circle cx="12" cy="12" r="9"/>',
+  info: '<path d="M8 3h8v18H8z"/>',
+};
+const toastShape = (kind) => el(`span.toast-shape.${kind in TOAST_SHAPES ? kind : 'info'}`, { html: `<svg viewBox="0 0 24 24" aria-hidden="true">${TOAST_SHAPES[kind] || TOAST_SHAPES.info}</svg>` });
+
 let toastStack = null;
+/** The Overview's notifications log, once it has claimed the toasts (toastsInto). */
+let toastLog = null;
+
+/**
+ * Send toasts into `list` (the Overview's notifications log) instead of the
+ * floating stack. Errors still flash in the stack, briefly: an error is
+ * nearly always "the thing you just clicked was refused", and the eye is on
+ * the click, not on the log.
+ */
+export function toastsInto(list) { toastLog = list; }
+
 export function toast(message, kind = 'info', ms = 4200) {
   // Nothing to show a toast on outside a browser. bus.js reaches here from
   // code paths the unit tests exercise headlessly, and a missing `document`
   // should not turn "the command was refused" into a ReferenceError.
   if (typeof document === 'undefined') return null;
+  if (kind === 'success') kind = 'ok';
+  if (toastLog) {
+    const atBottom = toastLog.scrollHeight - toastLog.scrollTop - toastLog.clientHeight < 40;
+    toastLog.append(el('div.log-line.note-line', { dataset: { kind } },
+      el('span.lt', { text: new Date().toTimeString().slice(0, 8) }),
+      toastShape(kind),
+      el('span.lm', { text: message })));
+    while (toastLog.childElementCount > 100) toastLog.firstChild.remove();
+    if (atBottom) toastLog.scrollTop = toastLog.scrollHeight;
+    if (kind !== 'error') return null;
+    ms = Math.min(ms, 2500);
+  }
   if (!toastStack) {
     toastStack = el('div.toast-stack');
     document.body.append(toastStack);
   }
-  const node = el(`div.toast.${kind}`, { text: message });
+  const node = el(`div.toast.${kind}`, { role: 'status' }, toastShape(kind), el('span', { text: message }));
   toastStack.append(node);
   setTimeout(() => {
     node.style.transition = 'opacity .2s';
@@ -281,7 +315,11 @@ export function toast(message, kind = 'info', ms = 4200) {
 // ---------------------------------------------------------------- confirm --
 
 /** Returns a Promise<boolean>. Escape / backdrop click cancels. */
-export function confirmAction({ title, message, confirmLabel = 'Confirm', danger = false }) {
+/**
+ * A yes/no modal. Resolves true (confirm, or Enter), false (Cancel, Escape, a
+ * click outside), or 'alt' when an `altLabel` second answer is given and taken.
+ */
+export function confirmAction({ title, message, confirmLabel = 'Confirm', danger = false, altLabel = null }) {
   return new Promise((resolve) => {
     const done = (v) => { backdrop.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
     const onKey = (e) => {
@@ -296,6 +334,7 @@ export function confirmAction({ title, message, confirmLabel = 'Confirm', danger
         el('p', { text: message }),
         el('div.modal-actions', {},
           el('button.btn.ghost', { text: 'Cancel', onclick: () => done(false) }),
+          altLabel ? el('button.btn', { text: altLabel, onclick: () => done('alt') }) : null,
           confirmBtn
         )
       )

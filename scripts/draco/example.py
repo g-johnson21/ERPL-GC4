@@ -15,7 +15,7 @@ from standscript import *
 TANK_TRIP_PSI = 1150         # PLACEHOLDER: above the regulator's abortAbove (1200 in the config is separate)
 TANK_RELIEF_PSI = 1050       # PLACEHOLDER: where the relief rule starts venting the LOX tank
 MANIFOLD_MIN_PSI = 100
-CHAMBER_MIN_PSI = 300
+CHAMBER_MIN_PSI = 200
 OX_LEAD = 0.3
 FUEL_LAG = 0.3
 purge_time = param(5.0, min=1, max=30, units="s")

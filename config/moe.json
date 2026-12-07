@@ -24,7 +24,7 @@
     "pages": [
       {
         "id": "grid",
-        "label": "Control Grid",
+        "label": "Overview",
         "href": "/index.html",
         "icon": "grid"
       },
@@ -52,6 +52,23 @@
       "heightIn": 60,
       "smoothingSeconds": 5
     },
+    "leakChecks": [
+      {
+        "label": "FUEL",
+        "name": "Fuel tank leak check",
+        "sensor": "FUEL-TANK-PT"
+      },
+      {
+        "label": "LOX",
+        "name": "LOX tank leak check",
+        "sensor": "LOX-TANK-PT"
+      },
+      {
+        "label": "GN2 BUS",
+        "name": "GN2 bus leak check",
+        "sensor": "GN2-BUS-PT"
+      }
+    ],
     "requireShiftToActuate": false
   },
   "telemetry": {
@@ -829,13 +846,45 @@
       }
     },
     {
+      "id": "LOX-INJECTOR-TC",
+      "name": "LOX Vent TC",
+      "abbrev": "LOX-INJECTOR-TC",
+      "kind": "temperature",
+      "group": "group1",
+      "units": "°F",
+      "channel": 200,
+      "decimals": 1,
+      "min": -320,
+      "max": 200,
+      "calibration": {
+        "slope": 1,
+        "offset": 0
+      }
+    },
+    {
+      "id": "PT1",
+      "name": "NA",
+      "abbrev": "PT1",
+      "kind": "temperature",
+      "group": "group1",
+      "units": "°F",
+      "channel": 1000,
+      "decimals": 1,
+      "min": -320,
+      "max": 200,
+      "calibration": {
+        "slope": 1,
+        "offset": 0
+      }
+    },
+    {
       "id": "PT2",
-      "name": "COPV Top TC",
+      "name": "LOX QD TC",
       "abbrev": "PT2",
       "kind": "temperature",
       "group": "group1",
       "units": "°F",
-      "channel": 201,
+      "channel": 1001,
       "decimals": 1,
       "min": -320,
       "max": 200,
@@ -846,12 +895,12 @@
     },
     {
       "id": "PT3",
-      "name": "COPV Exterior TC",
+      "name": "NA",
       "abbrev": "PT3",
       "kind": "temperature",
       "group": "group1",
       "units": "°F",
-      "channel": 202,
+      "channel": 1002,
       "decimals": 1,
       "min": -320,
       "max": 200,
@@ -862,12 +911,12 @@
     },
     {
       "id": "PT4",
-      "name": "LOX Tank TOP TC",
+      "name": "LOX Tank Bottom TC",
       "abbrev": "PT4",
       "kind": "temperature",
       "group": "group1",
       "units": "°F",
-      "channel": 203,
+      "channel": 1003,
       "decimals": 1,
       "min": -320,
       "max": 200,
@@ -883,22 +932,6 @@
       "kind": "temperature",
       "group": "group1",
       "units": "°F",
-      "channel": 204,
-      "decimals": 1,
-      "min": -320,
-      "max": 200,
-      "calibration": {
-        "slope": 1,
-        "offset": 0
-      }
-    },
-    {
-      "id": "PT5",
-      "name": "LOX Tank Bottom TC",
-      "abbrev": "PT5",
-      "kind": "temperature",
-      "group": "group1",
-      "units": "°F",
       "channel": 205,
       "decimals": 1,
       "min": -320,
@@ -909,45 +942,29 @@
       }
     },
     {
-      "id": "PT7",
+      "id": "PT5",
       "name": "MOV TC",
+      "abbrev": "PT5",
+      "kind": "temperature",
+      "group": "group1",
+      "units": "°F",
+      "channel": 1005,
+      "decimals": 1,
+      "min": -320,
+      "max": 200,
+      "calibration": {
+        "slope": 1,
+        "offset": 0
+      }
+    },
+    {
+      "id": "PT7",
+      "name": "NA",
       "abbrev": "PT7",
       "kind": "temperature",
       "group": "group1",
       "units": "°F",
-      "channel": 206,
-      "decimals": 1,
-      "min": -320,
-      "max": 200,
-      "calibration": {
-        "slope": 1,
-        "offset": 0
-      }
-    },
-    {
-      "id": "PT1",
-      "name": "MOE Chamber TC",
-      "abbrev": "PT1",
-      "kind": "temperature",
-      "group": "group1",
-      "units": "°F",
-      "channel": 200,
-      "decimals": 1,
-      "min": -320,
-      "max": 200,
-      "calibration": {
-        "slope": 1,
-        "offset": 0
-      }
-    },
-    {
-      "id": "LOX-INJECTOR-TC",
-      "name": "LOX Injector",
-      "abbrev": "LOX-INJECTOR-TC",
-      "kind": "temperature",
-      "group": "group1",
-      "units": "°F",
-      "channel": 207,
+      "channel": 1004,
       "decimals": 1,
       "min": -320,
       "max": 200,
@@ -1140,7 +1157,7 @@
               {
                 "sensor": "LOX-ENGINE-PT",
                 "op": ">",
-                "value": 5
+                "value": 50
               }
             ],
             "onFail": "abort"
@@ -3282,5 +3299,16 @@
         "message": "FUEL VENT OPEN FOR 30 MINS"
       }
     ]
-  }
+  },
+  "ops": [
+    "OP10",
+    "OP20",
+    "OP30",
+    "OP40",
+    "OP50",
+    "OP60",
+    "OP70",
+    "OP80",
+    "OP90"
+  ]
 }

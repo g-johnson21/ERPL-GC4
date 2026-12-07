@@ -106,6 +106,9 @@ class Bus {
       this.emit('log', entry);
     });
 
+    // Raw PANDA serial lines while the Overview's tap is on (operator stations only).
+    source.addEventListener('tap', (e) => this.emit('tap', JSON.parse(e.data)));
+
     source.addEventListener('config', async (e) => {
       // What moved, as the server computed it. An older server, or anything
       // that cannot say, is treated as structural: the safe answer to "can
@@ -128,7 +131,7 @@ class Bus {
       // updated" tells the operator something happened that did not.
       if (inPlace) {
         const what = changed
-          .map((k) => ({ autosequences: 'Autosequences', alertBounds: 'Alert bounds', alerts: 'Alert settings' })[k])
+          .map((k) => ({ autosequences: 'Autosequences', alertBounds: 'Alert bounds', alerts: 'Alert settings', ops: 'OP list' })[k])
           .filter(Boolean);
         toast(what.length ? `${what.join(' and ')} updated` : 'Configuration saved — no changes',
           'info', 2500);
@@ -319,6 +322,9 @@ class Bus {
   simToggleValve(id) { return this.post('/api/sim/valve', { id, toggle: true }); }
   simSetValve(id, state) { return this.post('/api/sim/valve', { id, state }); }
   simSetRegulator(id, psi) { return this.post('/api/sim/regulator', { id, psi }); }
+  setCurrentOp(index) { return this.post('/api/ops/current', { index }); }
+  setOps(ops, current) { return this.post('/api/ops', { ops, current }); }
+  setTap(enabled) { return this.post('/api/tap', { enabled }); }
   startRecording(name) { return this.post('/api/record/start', { name }); }
   stopRecording() { return this.post('/api/record/stop'); }
   listRecordings() { return fetch('/api/record/list').then((r) => r.json()); }

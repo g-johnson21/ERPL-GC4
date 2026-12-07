@@ -29,6 +29,8 @@ import { valveWiringChanged, inventory } from '../public/js/wiring-model.js';
 import { crioInventory } from '../public/js/crio-wiring-model.js';
 import { checkHardwareStand } from './hal/index.js';
 import { TapHub } from './tools/tap-hub.js';
+import { WebTap } from './tools/web-tap.js';
+import { OpsTracker } from './ops.js';
 import { createDriver, driverNames } from './hal/index.js';
 import { StandController } from './state.js';
 import { createCrioStand } from './crio/launch.js';
@@ -82,7 +84,7 @@ const SPECTATOR_PORT = args['no-spectator'] || args.spectator === 'false'
  * This is a DISPLAY fact, not a permission: see `safety.requireDisarmToEditConfig`
  * for whether such a save is allowed while armed at all.
  */
-const IN_PLACE_SECTIONS = new Set(['autosequences', '$schema', 'alertBounds', 'alerts']);
+const IN_PLACE_SECTIONS = new Set(['autosequences', '$schema', 'alertBounds', 'alerts', 'ops']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -140,6 +142,15 @@ if (args['panda-tap']) {
   tapHub.openViewer();
   console.error(`[tap] raw PANDA serial on 127.0.0.1:${tapPort}`);
 }
+
+/**
+ * The same tap, in the browser (the Overview page): fed from onRaw whether or
+ * not --panda-tap was given, off until an operator turns it on, and sent to
+ * operator stations only. Only the drivers that own a PANDA serial link have
+ * anything to show.
+ */
+const webTap = new WebTap({ send: (batch) => broadcast('tap', batch, { operatorsOnly: true }) });
+const TAP_AVAILABLE = DRIVER_NAME === 'stand' || DRIVER_NAME === 'panda';
 
 /**
  * The wiring file the Channels tab edits. On the real stand it is the file the
@@ -214,7 +225,7 @@ try {
     // while StandController is still being constructed, so this resolves the
     // controller lazily instead of closing over a binding that may not exist.
     onEvent: (message, level) => emitDriverEvent(message, level),
-    onRaw: tapHub ? (direction, bytes) => tapHub.write(direction, bytes) : undefined,
+    onRaw: (direction, bytes) => { tapHub?.write(direction, bytes); webTap.write(direction, bytes); },
   };
   if (CRIO_DRIVER) {
     crio = await createCrioStand({
@@ -233,6 +244,17 @@ process.on('exit', () => crio?.kill());
 
 const stand = crio ? crio.stand : new StandController(configStore, driver, ROOT);
 standRef = stand;
+
+// The OP rail (Overview page). Carried in every snapshot of either stand kind
+// by wrapping its snapshot() here rather than teaching both controllers about
+// it: the stand's own emits call this.snapshot(), so they pick it up too.
+const ops = new OpsTracker({ configStore, log: (level, message, source) => stand.log(level, message, source) });
+const standSnapshot = stand.snapshot.bind(stand);
+stand.snapshot = () => ({
+  ...standSnapshot(),
+  ops: ops.snapshot(),
+  tap: { available: TAP_AVAILABLE, enabled: webTap.enabled },
+});
 
 /**
  * The PIN on the control port — see auth.js.
@@ -288,7 +310,7 @@ stand.on('config-reload', (cfg) => {
  * value of a viewing screen is that it shows the same numbers at the same
  * instant as the operator's, and two copies of this would eventually drift.
  */
-function openStream(req, res) {
+function openStream(req, res, { operator = false } = {}) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -297,14 +319,18 @@ function openStream(req, res) {
   });
   res.write('retry: 1000\n\n');
   res.write(`event: state\ndata: ${JSON.stringify(stand.snapshot())}\n\n`);
+  // Only the control port says so (spectator.js calls this without options),
+  // so anything operator-only fails closed on a viewing screen.
+  res.operator = operator;
   clients.add(res);
   req.on('close', () => clients.delete(res));
 }
 
-function broadcast(event, data) {
+function broadcast(event, data, { operatorsOnly = false } = {}) {
   if (!clients.size) return;
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of clients) {
+    if (operatorsOnly && !res.operator) continue;
     if (!res.write(payload)) {
       // Backpressure: a stalled browser must never stall the control loop.
       res.stalled = (res.stalled || 0) + 1;
@@ -421,7 +447,7 @@ async function handleApi(req, res, pathname, url) {
   const route = `${method} ${pathname}`;
 
   // --- streaming ---
-  if (route === 'GET /api/stream') return openStream(req, res);
+  if (route === 'GET /api/stream') return openStream(req, res, { operator: true });
 
   // --- access ---
   // What the login page needs: whether there is a PIN, whether this browser
@@ -569,6 +595,27 @@ async function handleApi(req, res, pathname, url) {
 
     case 'POST /api/abort/clear':
       return sendJson(res, 200, withState(await stand.clearAbort(who)));
+
+    // The OP rail. Every station sees the same list and the same current OP.
+    //   { index }  the OP now in progress (-1: none)
+    case 'POST /api/ops/current': {
+      const result = ops.setCurrent(body.index, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+    //   { ops: ['OP10', ...], current? }  the whole list, saved to stand.json
+    case 'POST /api/ops': {
+      const result = ops.setList(body.ops, body.current, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+
+    // The raw PANDA tap on the Overview page: { enabled }
+    case 'POST /api/tap': {
+      const enabled = Boolean(body.enabled);
+      if (enabled && !TAP_AVAILABLE) return sendJson(res, 409, withState({ ok: false, error: 'No PANDA serial link on this driver' }));
+      if (enabled !== webTap.enabled) stand.log('info', `PANDA tap ${enabled ? 'on' : 'off'} (Overview)`, who);
+      webTap.setEnabled(enabled);
+      return sendJson(res, 200, withState({ ok: true, enabled }));
+    }
 
     case 'POST /api/alerts/mute':
       return sendJson(res, 200, withState(stand.setAlertsMuted(body.muted, who)));

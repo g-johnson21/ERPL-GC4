@@ -94,8 +94,8 @@ function bowtie(w = 40, h = 24) {
   );
 }
 
-function stem(toY = -16) {
-  return svgEl('line', { x1: 0, y1: 0, x2: 0, y2: toY, class: 'sym-line' });
+function stem(toY = -16, fromY = 0) {
+  return svgEl('line', { x1: 0, y1: fromY, x2: 0, y2: toY, class: 'sym-line' });
 }
 
 /** Solenoid operator: a small square coil can on the stem. */
@@ -130,7 +130,7 @@ const SYMBOLS = {
   'valve-ball': () => svgEl('g', {},
     bowtie(),
     svgEl('circle', { cx: 0, cy: 0, r: 4, class: 'sym-op' }),
-    stem(-16),
+    stem(-16, -4),   // from the ball's edge, so the shaft never crosses it
     actuatorBox(),
   ),
 

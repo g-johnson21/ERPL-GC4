@@ -18,6 +18,7 @@
 import { bus } from './bus.js';
 import { el, clear, icon, toast, confirmAction } from './util.js';
 import * as M from './seq-model.js';
+import { tabZoom, cssRect } from './tab-zoom.js';
 
 const STYLES = [
   { value: 'normal', label: 'Normal' },
@@ -163,7 +164,7 @@ export function createSequenceEditor(ctx) {
         const begin = onMove.begin();
         handle.classList.add('active');
         document.body.classList.add(axis === 'y' ? 'sq-resizing-y' : 'sq-resizing-x');
-        const move = (ev) => onMove.move(begin, (axis === 'y' ? ev.clientY : ev.clientX) - start);
+        const move = (ev) => onMove.move(begin, ((axis === 'y' ? ev.clientY : ev.clientX) - start) / tabZoom());
         const up = () => {
           window.removeEventListener('pointermove', move);
           window.removeEventListener('pointerup', up);
@@ -184,8 +185,8 @@ export function createSequenceEditor(ctx) {
     let tlH = null;
     drag(q('.sq-split-h'), 'y', {
       begin: () => ({
-        h: tl.getBoundingClientRect().height,
-        max: main.getBoundingClientRect().bottom - tl.getBoundingClientRect().top - LOWER_MIN,
+        h: cssRect(tl).height,
+        max: cssRect(main).bottom - cssRect(tl).top - LOWER_MIN,
       }),
       move: (b, dy) => {
         tlH = Math.round(Math.max(AXIS_H + LANE_H * 2, Math.min(b.max, b.h + dy)));
@@ -197,7 +198,7 @@ export function createSequenceEditor(ctx) {
     const lower = q('.sq-lower');
     let inspW = null;
     drag(q('.sq-split-v'), 'x', {
-      begin: () => ({ w: q('.sq-inspector').getBoundingClientRect().width, max: lower.clientWidth - 260 }),
+      begin: () => ({ w: cssRect(q('.sq-inspector')).width, max: lower.clientWidth - 260 }),
       move: (b, dx) => {
         inspW = Math.round(Math.max(260, Math.min(b.max, b.w - dx)));
         root.style.setProperty('--sq-insp-w', `${inspW}px`);
@@ -603,8 +604,8 @@ export function createSequenceEditor(ctx) {
     const scroll = q('.sq-scroll');
     const g = S.geom;
     if (!scroll || !g) return;
-    const rect = scroll.getBoundingClientRect();
-    const ax = anchorClientX === null ? rect.width / 2 : anchorClientX - rect.left;
+    const rect = cssRect(scroll);
+    const ax = anchorClientX === null ? rect.width / 2 : anchorClientX / tabZoom() - rect.left;
     const tAnchor = (scroll.scrollLeft + ax - PAD_L) / g.pps;
     S.pps = Math.min(4000, Math.max(g.fitPps, g.pps * factor));
     S.zoom = S.pps <= g.fitPps + 1e-6 ? 'fit' : 'manual';
@@ -969,10 +970,10 @@ export function createSequenceEditor(ctx) {
   // ---- plot interaction
 
   function plotX(e) {
-    return e.clientX - q('.sq-plot').getBoundingClientRect().left;
+    return e.clientX / tabZoom() - cssRect(q('.sq-plot')).left;
   }
   function plotY(e) {
-    return e.clientY - q('.sq-plot').getBoundingClientRect().top;
+    return e.clientY / tabZoom() - cssRect(q('.sq-plot')).top;
   }
   function timeAtX(px) {
     return Math.max(0, (px - PAD_L) / S.geom.pps);
@@ -1084,7 +1085,7 @@ export function createSequenceEditor(ctx) {
     renderInspector();
 
     const onMove = (ev) => {
-      const dx = ev.clientX - drag.startX;
+      const dx = (ev.clientX - drag.startX) / tabZoom();
       if (!drag.moved && Math.abs(dx) < 3) return;
       drag.moved = true;
       document.body.classList.add('sq-dragging');
@@ -1189,7 +1190,7 @@ export function createSequenceEditor(ctx) {
     for (const n of groups[from]) n.classList.add('lane-lifted');
 
     const onMove = (ev) => {
-      result = M.laneDrag(movable.length, from, ev.clientY - startY, LANE_H);
+      result = M.laneDrag(movable.length, from, (ev.clientY - startY) / tabZoom(), LANE_H);
       groups.forEach((nodes, i) => {
         const y = i === from ? result.dy : result.shifts[i];
         for (const n of nodes) n.style.setProperty('--lane-dy', `${y}px`);

@@ -298,3 +298,25 @@ test('a sequence keybind must be a free, bindable key', (t) => {
   assert.equal(dup.length, 1);
   assert.match(dup[0], /autosequences\[1\]/);
 });
+
+test('a valve colour must be #rrggbb or a preset', () => {
+  const base = JSON.parse(fs.readFileSync(REAL_CONFIG, 'utf8'));
+  const withColor = (color) => validateConfig({ ...base, valves: base.valves.map((v, i) => (i ? v : { ...v, color })) });
+  assert.deepEqual(withColor('#4ea1ff'), []);
+  assert.deepEqual(withColor('series-4'), []);
+  assert.ok(withColor('blue').some((e) => /color must be/.test(e)));
+  assert.ok(withColor('#fff').some((e) => /color must be/.test(e)));
+});
+
+test('ui.leakChecks presets: shape checked, an unknown sensor allowed (the Overview hides it)', () => {
+  const base = JSON.parse(fs.readFileSync(REAL_CONFIG, 'utf8'));
+  const withPresets = (leakChecks) => validateConfig({ ...base, ui: { ...base.ui, leakChecks } })
+    .filter((e) => /leakChecks/.test(e));
+  assert.deepEqual(withPresets(undefined), []);
+  assert.deepEqual(withPresets([{ label: 'FUEL', name: 'Fuel', sensor: 'PT12' }, { label: 'X', sensor: 'GONE' }]), []);
+  assert.ok(withPresets({}).some((e) => /must be an array/.test(e)));
+  const errs = withPresets([{ label: ' ', sensor: 'PT12' }, { label: 'A', sensor: 3, name: 7 }, null]);
+  for (const re of [/\[0\]: label/, /\[1\]: sensor/, /\[1\]: name/, /\[2\]: must be an object/]) {
+    assert.ok(errs.some((e) => re.test(e)), `${re} in:\n${errs.join('\n')}`);
+  }
+});

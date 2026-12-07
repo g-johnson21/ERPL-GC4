@@ -178,8 +178,6 @@ function generalTab() {
         segRow('Default theme', 'What a station opens in. Each station can still switch from the header.',
           [{ value: 'dark', label: 'DARK' }, { value: 'light', label: 'LIGHT' }],
           ui.defaultTheme || 'dark', set((v) => { ui.defaultTheme = v; })),
-        numberRow('Valve grid columns', 'Actuator cards per row on the Control Grid.',
-          ui.gridColumns, set((v) => { ui.gridColumns = v; }), { min: 1, max: 8 }),
       ]),
       settingsGroup('Safety', [
         toggleRow('Require ARM to actuate', 'Valves marked "requires ARM" only move while the stand is armed.',

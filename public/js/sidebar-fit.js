@@ -15,6 +15,7 @@
  * size -- a running sequence adds a progress panel, a card shows a fault,
  * the limits panel is opened or closed.
  */
+import { tabZoom } from './tab-zoom.js';
 
 /** The most of the window's width the sidebar may take. */
 const MAX_SHARE = 0.36;
@@ -50,6 +51,8 @@ export function fitSidebar() {
     if (!avail || !cols.length) return;
 
     const current = Number(getComputedStyle(sidebar).getPropertyValue('--fit')) || 1;
+    // Rendered boxes carry this tab's zoom as well as the fit.
+    const scale = current * tabZoom();
 
     // Design size of each column: what its contents need at zoom 1. Measured
     // from the rendered boxes and divided back out by the current zoom, so it
@@ -69,11 +72,11 @@ export function fitSidebar() {
       let h = 0;
       for (const section of col.children) {
         if (section.classList.contains('grow')) {
-          h += LOG_MIN + chromeHeight(section) / current;
+          h += LOG_MIN + chromeHeight(section) / scale;
           continue;
         }
         if (!section.classList.contains('sidebar-section')) continue;   // the folded-column strip
-        h += section.getBoundingClientRect().height / current;
+        h += section.getBoundingClientRect().height / scale;
         // A folded or animating card's body is clipped, not removed: add back
         // what is clipped, and take off the summary line that stands in for
         // it. offsetHeight/scrollHeight are already in design px.
@@ -94,7 +97,7 @@ export function fitSidebar() {
     // A few pixels' allowance for rounding in the measured boxes, so a column
     // that exactly fits does not come out a pixel over and clip its last line.
     const byHeight = (avail - 4) / needH;
-    const byWidth = (window.innerWidth * MAX_SHARE) / designW;
+    const byWidth = (window.innerWidth / tabZoom() * MAX_SHARE) / designW;
     const fit = Math.max(MIN_FIT, Math.min(1, byHeight, byWidth));
 
     // Written only when it moves: a change of zoom resizes the columns, which

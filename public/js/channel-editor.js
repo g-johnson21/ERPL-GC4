@@ -15,6 +15,8 @@
  * draft; the server validates both together and refuses a rewire while armed.
  */
 import { el, clear, icon, toast, confirmAction } from './util.js';
+import { COLOR_PRESETS, cleanColor, colorCss } from './data-layout.js';
+import { tabZoom } from './tab-zoom.js';
 import {
   inventory, sourceOf, sourceLabel, sensorOn, setSensorSource, setValveChannel,
   renameInWiring, removeFromWiring, freeSensorChannel, syncNiSpan, niSpan, hasNiSpan,
@@ -232,7 +234,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       title: `Delete ${item.id}?`,
       message: others.length
         ? `${item.name} is still referenced in: ${others.join(', ')}. Those references will need fixing before the configuration will save.`
-        : `${item.name} is removed from the ${view === 'sensors' ? 'Data page' : 'Control Grid'} and its wiring is cleared.`,
+        : `${item.name} is removed from the ${view === 'sensors' ? 'Data page' : 'Overview'} and its wiring is cleared.`,
       confirmLabel: 'Delete',
       danger: true,
     });
@@ -274,7 +276,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       el('div.ch-toolbar', {},
         el('div.seg', {},
           el('button', { type: 'button', class: view === 'sensors' ? 'active' : '', text: `Sensors · Data page (${getDraft().sensors.length})`, onclick: () => { view = 'sensors'; selected = null; render(); } }),
-          el('button', { type: 'button', class: view === 'valves' ? 'active' : '', text: `Valves · Control Grid (${getDraft().valves.length})`, onclick: () => { view = 'valves'; selected = null; render(); } }),
+          el('button', { type: 'button', class: view === 'valves' ? 'active' : '', text: `Valves · Overview (${getDraft().valves.length})`, onclick: () => { view = 'valves'; selected = null; render(); } }),
           wiring?.available && hw()?.nidaq
             ? el('button', { type: 'button', class: view === 'cards' ? 'active' : '', text: `NI-DAQ modules (${niModules(hw()).length})`, onclick: () => { view = 'cards'; selected = null; render(); } })
             : null
@@ -299,7 +301,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
         : el('div.ch-body', {},
           el('section.cfg-pane.canvas.ch-canvas', {},
             el('div.cfg-pane-head', {},
-              el('span.eyebrow', { text: view === 'sensors' ? 'Data page columns' : 'Control Grid sections' }),
+              el('span.eyebrow', { text: view === 'sensors' ? 'Data page columns' : 'Overview valve groups' }),
               el('span.sub', { text: `${cols.length} group${cols.length === 1 ? '' : 's'}` })),
             board(cols)),
           inspector()
@@ -464,7 +466,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       drag.dy = drag.y0 - r.top;
       drag.ghost = drag.node.cloneNode(true);
       drag.ghost.classList.add('ch-ghost');
-      drag.ghost.style.width = `${r.width}px`;
+      drag.ghost.style.width = `${r.width / tabZoom()}px`;
       drag.ghost.style.setProperty('--group-color', getComputedStyle(drag.node).getPropertyValue('--group-color'));
       if (drag.kind === 'group') drag.ghost.style.maxHeight = '220px';
       document.body.append(drag.ghost);
@@ -472,7 +474,8 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       document.body.classList.add('ch-dragging');
     }
     e.preventDefault();
-    drag.ghost.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px)`;
+    const z = tabZoom();
+    drag.ghost.style.transform = `translate(${(e.clientX - drag.dx) / z}px, ${(e.clientY - drag.dy) / z}px)`;
 
     const board = host.querySelector('.ch-board');
     autoScroll(board, e.clientX);
@@ -605,6 +608,37 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
     return el('span.ch-check', {},
       el('input', { type: 'checkbox', checked: Boolean(value), onchange: (e) => onChange(e.target.checked) }),
       el('span', { text: label }));
+  }
+
+  /**
+   * The valve's tag colour on the Overview: the Data page's swatches (default,
+   * presets, remembered custom) and a custom picker. A div, not a label: a
+   * label would hand a click on its text to the first swatch.
+   */
+  function colorField(v) {
+    const set = (c) => { const clean = cleanColor(c); if (clean) v.color = clean; else delete v.color; commit(); };
+    const swatch = (c, label) => el('button.cp-swatch', {
+      type: 'button',
+      class: `${(c || null) === (v.color || null) ? 'active' : ''} ${c ? '' : 'cp-default'}`,
+      'aria-pressed': String((c || null) === (v.color || null)),
+      'aria-label': label, title: label,
+      style: { '--sw': colorCss(c, 'var(--idle)') },
+      onclick: () => set(c),
+    });
+    return el('div.ch-field', {},
+      el('span.ch-field-label', { text: 'Colour (Overview tag)' }),
+      el('div.cp-row', {},
+        swatch(null, 'Default (neutral)'),
+        COLOR_PRESETS.map((c) => swatch(c, `Preset ${c.replace('series-', '')}`)),
+        v.color?.startsWith('#') ? swatch(v.color, `Custom ${v.color}`) : null),
+      el('label.cp-custom', {},
+        el('input', {
+          type: 'color',
+          value: v.color?.startsWith('#') ? v.color : '#ffffff',
+          'aria-label': `Custom colour for ${v.id}`,
+          onchange: (e) => set(e.target.value),
+        }),
+        el('span', { text: 'Custom…' })));
   }
 
   function groupSelect(item) {
@@ -803,7 +837,8 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       idField(v),
       field('Short label', text(v.abbrev, (x) => { v.abbrev = x.trim() || v.name; commit(); }),
         'Shown where space is tight — the P&ID and narrow grid cards.'),
-      field('Group (Control Grid section)', groupSelect(v)),
+      field('Group (Overview valve group)', groupSelect(v)),
+      colorField(v),
       el('div.ch-row2', {},
         field('Type', select(VALVE_TYPES.map((t) => [t, t]), v.type, (x) => { v.type = x; commit(); })),
         field('PANDA channel', select(channels, String(v.channel), (x) => {

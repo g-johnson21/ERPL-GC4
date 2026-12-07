@@ -16,7 +16,9 @@
  * loop is ON: a valve cycling on its own should never be a surprise.
  */
 import { bus } from './bus.js';
+import { tabZoom } from './tab-zoom.js';
 import { el, clear, fmtValue, toast, shiftGate } from './util.js';
+import { bbField } from './gn2-card.js';
 
 const OPEN_KEY = 'gc4-gox-purge-open';
 const POS_KEY = 'gc4-gox-purge-pos';
@@ -124,13 +126,9 @@ function render() {
   if (!show) { stopTicker(); return; }
   const s = g.settings;
 
-  const box = (label, key, value, unit, onchange) =>
-    el('label.press-box', { dataset: { box: key } },
-      el('span.press-box-label', { text: label }),
-      el('span.press-box-input', {},
-        el('input.mono', { type: 'number', step: 'any', value: String(value), onchange }),
-        el('span.press-unit', { text: unit })),
-      el('span.press-box-sub'));
+  const box = (label, key, value, unit, onchange) => bbField(`${label} · ${unit}`,
+    el('input', { type: 'number', step: 'any', value: String(value), 'aria-label': `${label}, ${unit}`, onchange }),
+    { box: key, sub: true });
   const retune = (patch) => async (e) => {
     const res = await bus.post('/api/gox-purge', { ...gp().settings, ...patch(Number(e.target.value)) });
     if (!res.ok) render();   // put the box back to what the server holds
@@ -139,25 +137,27 @@ function render() {
   win.append(
     el('div.press-grip', { title: 'Drag to move · G to reconfigure', onpointerdown: startDrag },
       el('span.press-title', { text: 'GOX PURGE' }),
-      el('span.gox-chip'),
       el('span.press-grip-fill'),
       el('button.timer-icon-btn', { text: '⚙', title: 'Reconfigure (G)', 'aria-label': 'Reconfigure', onclick: openGoxPurgeDialog }),
       el('button.timer-icon-btn', { text: '✕', title: 'Close the window', 'aria-label': 'Close', onclick: closeWindow })),
-    el('div.press-body', {},
-      el('div.press-reading', {},
-        el('span.press-reading-label', { text: 'DRAGON', title: `${g.sensor} — the TC the loop runs on` }),
-        el('span.press-reading-value'),
-        el('span.press-unit', { text: '°F' })),
-      el('div.gox-band', {}, el('div.gox-band-zone'), el('div.gox-band-mark')),
-      el('div.gox-valve'),
-      el('div.press-boxes', {},
-        box('Open PB6 at or above', 'open', s.openAt, '°F', retune((v) => ({ openAt: v }))),
-        box('Close PB6 at or below', 'close', s.closeAt, '°F', retune((v) => ({ closeAt: v }))),
-        box('Max Open Time', 'max', s.maxOpenMs / 1000, 's', retune((v) => ({ maxOpenMs: Math.round(v * 1000) }))),
-        box('Dwell Time', 'dwell', s.dwellMs / 1000, 's', retune((v) => ({ dwellMs: Math.round(v * 1000) })))),
-      el('div.press-status'),
-      el('div.press-actions', {},
-        el('button.btn.gox-toggle', { onclick: toggle }))));
+    // The bang-bang card's layout (chrome.js controllerCard), as the COPV window has it.
+    el('div.press-body.bb-card', {},
+      el('div.bb-readout', {},
+        el('span.now.press-reading-value', { style: { minWidth: '6ch' } }),
+        el('span.tgt', { text: '°F' }),
+        el('span.out.gox-out', { text: 'OFF', dataset: { tone: 'idle' } })),
+      el('div.bb-compare', {},
+        el('span', { text: `DRAGON ${g.sensor} → ${g.valve}  ·  `, title: `${g.sensor} — the TC the loop runs on` }),
+        el('span.gox-valve')),
+      el('div.bb-track', {}, el('i.band.gox-band-zone'), el('i.needle.gox-band-mark')),
+      el('div.bb-grid', {},
+        box('Open at ≥', 'open', s.openAt, '°F', retune((v) => ({ openAt: v }))),
+        box('Close at ≤', 'close', s.closeAt, '°F', retune((v) => ({ closeAt: v }))),
+        box('Max open', 'max', s.maxOpenMs / 1000, 's', retune((v) => ({ maxOpenMs: Math.round(v * 1000) }))),
+        box('Dwell', 'dwell', s.dwellMs / 1000, 's', retune((v) => ({ dwellMs: Math.round(v * 1000) })))),
+      el('div.bb-config-actions', {},
+        el('span.bb-config-status.press-status', { role: 'status' }),
+        el('button.btn.sm.bb-push.gox-toggle', { onclick: toggle }))));
 
   tick();
   startTicker();
@@ -174,9 +174,6 @@ function tick() {
   const pb6Open = bus.valveState(g.valve) === 'open';
   const q = (sel) => win.querySelector(sel);
 
-  const chip = q('.gox-chip');
-  chip.textContent = g.enabled ? 'ON' : 'OFF';
-  chip.dataset.on = String(g.enabled);
   win.dataset.on = String(g.enabled);
 
   q('.press-reading-value').textContent = fmtValue(t, d);
@@ -204,8 +201,13 @@ function tick() {
     ? `PB6 OPEN${openFor !== null ? `  ${(openFor / 1000).toFixed(1)} / ${(s.maxOpenMs / 1000).toFixed(1)} s` : ''}`
     : dwellLeft > 0 ? `PB6 CLOSED · dwell ${(dwellLeft / 1000).toFixed(1)} s` : 'PB6 CLOSED';
   valve.dataset.state = pb6Open ? 'open' : 'closed';
-  q('[data-box="max"] .press-box-sub').textContent = openFor !== null ? `${((s.maxOpenMs - openFor) / 1000).toFixed(1)} s left` : '';
-  q('[data-box="dwell"] .press-box-sub').textContent = dwellLeft > 0 ? `${(dwellLeft / 1000).toFixed(1)} s left` : '';
+  q('[data-box="max"] .bb-f-sub').textContent = openFor !== null ? `${((s.maxOpenMs - openFor) / 1000).toFixed(1)} s left` : '';
+  q('[data-box="dwell"] .bb-f-sub').textContent = dwellLeft > 0 ? `${(dwellLeft / 1000).toFixed(1)} s left` : '';
+
+  // The controller's state as a word, where the board cards show theirs.
+  const out = q('.gox-out');
+  [out.textContent, out.dataset.tone] = !g.enabled ? ['OFF', 'idle']
+    : pb6Open ? ['PURGING', 'warn'] : dwellLeft > 0 ? ['DWELL', 'ok'] : ['ON', 'ok'];
 
   // Why it cannot be turned on, in the order an operator should fix it.
   const block = g.enabled ? null
@@ -268,7 +270,7 @@ function stopTicker() { if (ticker) { clearInterval(ticker); ticker = null; } }
 function placeWindow() {
   let pos = null;
   try { pos = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch { /* ignore */ }
-  applyPos(pos || { x: Math.max(16, window.innerWidth - 340), y: 140 });
+  applyPos(pos || { x: Math.max(16, window.innerWidth / tabZoom() - 340), y: 140 });
   window.addEventListener('resize', () => applyPos(currentPos()));
 }
 
@@ -277,8 +279,8 @@ function currentPos() {
 }
 
 function applyPos({ x, y }) {
-  const maxX = Math.max(0, window.innerWidth - 120);
-  const maxY = Math.max(0, window.innerHeight - 60);
+  const maxX = Math.max(0, window.innerWidth / tabZoom() - 120);
+  const maxY = Math.max(0, window.innerHeight / tabZoom() - 60);
   win.style.left = `${Math.min(maxX, Math.max(0, x))}px`;
   win.style.top = `${Math.min(maxY, Math.max(40, y))}px`;
 }
@@ -289,7 +291,7 @@ function startDrag(e) {
   const grip = e.currentTarget;
   const from = { px: e.clientX, py: e.clientY, ...currentPos() };
   grip.setPointerCapture(e.pointerId);
-  const move = (ev) => applyPos({ x: from.x + ev.clientX - from.px, y: from.y + ev.clientY - from.py });
+  const move = (ev) => applyPos({ x: from.x + (ev.clientX - from.px) / tabZoom(), y: from.y + (ev.clientY - from.py) / tabZoom() });
   const up = () => {
     grip.removeEventListener('pointermove', move);
     grip.removeEventListener('pointerup', up);

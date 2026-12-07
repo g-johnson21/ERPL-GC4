@@ -13,7 +13,8 @@ import {
   defaultLayout, reconcile, moveItem, removeItem, setItemSize, setPanelSize, setPanelCols,
   movePanel, addPanel, removePanel, ensurePanel, setLaneWidth, setLaneWidths, setLaneFill, resizePair, placements, splitColumns, panelExtent,
   reconcilePresets, activePreset, setActiveLayout, selectPreset, addPreset, renamePreset, removePreset, MAX_PRESETS,
-  setChannelColor, cleanColor, MAX_CUSTOM_COLORS,
+  setChannelColor, cleanColor, colorCss, MAX_CUSTOM_COLORS,
+  mergeItem, splitItem, itemChannels, itemSize, graphColors,
 } from './data-layout.js';
 
 const groups = [
@@ -231,4 +232,58 @@ test('line colours: presets by token, customs remembered, junk and vanished chan
   assert.deepEqual(swept.customColors, []);
   const kept = addPreset(selectPreset(P, P.active), groups);
   assert.deepEqual(kept.colors, P.colors, 'colours are shared by every preset');
+});
+
+test('combined graphs: drag-merge moves, copy keeps, split puts each back as a plot', () => {
+  let L = defaultLayout(groups);
+  L = mergeItem(L, groups, { sensorId: 'PT4', fromPanel: 'g:fuel', toPanel: 'g:lox', targetId: 'PT1' });
+  assert.deepEqual(L.panels['g:lox'].items[0], { id: 'PT1', with: ['PT4'] });
+  assert.ok(!L.panels['g:fuel'].items.some((it) => it.id === 'PT4'), 'moved, not copied');
+  assert.equal(placements(L, 'PT4'), 1);
+  everyChannelPlaced(L);
+  // A graph dropped on a graph brings all its lines; a copy leaves the original.
+  L = mergeItem(L, groups, { sensorId: 'PT1', fromPanel: 'g:lox', toPanel: 'g:tc', targetId: 'TC1', copy: true });
+  assert.deepEqual(itemChannels(L.panels['g:tc'].items[0]), ['TC1', 'PT1', 'PT4']);
+  assert.deepEqual(itemChannels(L.panels['g:lox'].items[0]), ['PT1', 'PT4']);
+  // The keyboard path adds a bare channel, and takes it out of its own spot in that panel.
+  L = mergeItem(L, groups, { sensorId: 'PT3', toPanel: 'g:lox', targetId: 'PT1', copy: true });
+  assert.deepEqual(L.panels['g:lox'].items.map(itemChannels), [['PT1', 'PT4', 'PT3'], ['PT2']]);
+  assert.equal(mergeItem(L, groups, { sensorId: 'PT1', toPanel: 'g:lox', targetId: 'PT1' }), L, 'onto itself is nothing');
+  // Split one out: it lands just after the graph.
+  L = splitItem(L, groups, 'g:lox', 'PT1', 'PT4');
+  assert.deepEqual(L.panels['g:lox'].items.map(itemChannels), [['PT1', 'PT3'], ['PT4'], ['PT2']]);
+  // Splitting the leader promotes the next line.
+  L = splitItem(L, groups, 'g:tc', 'TC1', 'TC1');
+  assert.deepEqual(L.panels['g:tc'].items.slice(0, 2).map(itemChannels), [['PT1', 'PT4'], ['TC1']]);
+  L = splitItem(L, groups, 'g:tc', 'PT1');
+  assert.deepEqual(L.panels['g:tc'].items.slice(0, 3).map(itemChannels), [['PT1'], ['PT4'], ['TC1']]);
+  assert.equal(splitItem(L, groups, 'g:tc', 'TC1'), L, 'a plain plot has nothing to split');
+  everyChannelPlaced(L);
+});
+
+test('combined graphs: reconcile drops missing channels and collapses a lone survivor', () => {
+  const saved = defaultLayout(groups);
+  saved.panels['g:lox'].items = [{ id: 'GONE', with: ['PT1', 'PT2', 'PT2', 'NOPE'] }, { id: 'PT3', with: ['GONE2'] }, { id: 'PT2' }];
+  const L = reconcile(saved, groups);
+  assert.deepEqual(L.panels['g:lox'].items, [{ id: 'PT1', with: ['PT2'] }, { id: 'PT3' }]);
+  everyChannelPlaced(L);
+  // A combined graph in a compact panel is drawn as a card.
+  const panel = { size: 'compact' };
+  assert.equal(itemSize(panel, { id: 'a', with: ['b'] }), 'card');
+  assert.equal(itemSize(panel, { id: 'a' }), 'compact');
+});
+
+test('combined graphs: lines get distinct colours unless the operator chose otherwise', () => {
+  assert.deepEqual(graphColors(['a', 'b', 'c'], {}), [null, 'series-2', 'series-3']);
+  assert.deepEqual(graphColors(['a', 'b'], { a: 'series-2' }), ['series-2', null], 'the default is free again');
+  assert.deepEqual(graphColors(['a', 'b'], { b: 'series-2' }), [null, 'series-2']);
+  assert.deepEqual(graphColors(['a', 'b'], { a: '#ff0000', b: '#ff0000' }), ['#ff0000', '#ff0000'], 'explicit wins');
+  assert.equal(graphColors(['a', 'b', 'c', 'd', 'e', 'f', 'g'], {}).length, 7);
+});
+
+test('a stored colour becomes CSS: preset token, hex, or the fallback', () => {
+  assert.equal(colorCss('series-3', 'var(--idle)'), 'var(--series-3)');
+  assert.equal(colorCss('#A1B2C3', 'var(--idle)'), '#a1b2c3');
+  assert.equal(colorCss(null, 'var(--idle)'), 'var(--idle)');
+  assert.equal(colorCss('red; background: url(x)', 'var(--idle)'), 'var(--idle)', 'nothing unvalidated reaches a style');
 });

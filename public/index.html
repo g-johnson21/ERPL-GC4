@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <title>Ground Control · Control Grid</title>
+  <title>Ground Control · Overview</title>
   <link rel="icon" href="/img/draco-icon.png" type="image/png">
   <link rel="apple-touch-icon" href="/img/draco-icon.png">
   <link rel="stylesheet" href="/css/base.css">
@@ -14,6 +14,12 @@
     try {
       const t = localStorage.getItem('gc4-theme');
       if (t) document.documentElement.setAttribute('data-theme', t);
+      // This tab's own zoom (tab-zoom.js owns the steps and re-checks this on boot).
+      const z = Number(sessionStorage.getItem('gc4-tab-zoom'));
+      if (z >= 0.5 && z <= 2 && z !== 1) {
+        document.documentElement.style.zoom = z;
+        document.documentElement.style.setProperty('--tab-zoom', z);
+      }
     } catch (e) {}
   </script>
 </head>

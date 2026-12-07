@@ -80,7 +80,7 @@ export class StandController extends EventEmitter {
       // alert bound mid-test should not put config traffic on the link to a
       // board that is regulating.
       const boardUntouched = changed.length > 0 &&
-        changed.every((k) => ['autosequences', '$schema', 'alertBounds', 'alerts'].includes(k));
+        changed.every((k) => ['autosequences', '$schema', 'alertBounds', 'alerts', 'ops'].includes(k));
       if (!boardUntouched) this.bangbang.pushAll('reload');
       this.log('info',
         changed.length
