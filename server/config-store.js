@@ -10,6 +10,8 @@ import { EventEmitter } from 'node:events';
 // Pure (no DOM): the browser and the server judge a keybind by the same rule.
 import { keyProblem, gateProblems } from '../public/js/seq-model.js';
 import { BB_SIDES, BB_MAX_PSI } from './hal/bb-protocol.js';
+import { DEFAULT_OPS, opsProblems } from './ops.js';
+import { cleanColor } from '../public/js/data-layout.js';
 
 const VALID_VALVE_TYPES = ['solenoid', 'ball', 'butterfly', 'needle', 'igniter', 'motor'];
 const VALID_SENSOR_KINDS = ['pressure', 'temperature', 'force', 'flow', 'level', 'voltage', 'other'];
@@ -51,14 +53,14 @@ export class ConfigStore extends EventEmitter {
   }
 
   /** Validate + write + hot reload. Returns {ok, errors}. */
-  save(newConfig) {
+  save(newConfig, { backup = true } = {}) {
     const errors = validateConfig(newConfig);
     if (errors.length) return { ok: false, errors };
 
     // Keep a timestamped backup so a bad edit at the pad is always recoverable.
     // Named and pruned per config file: with more than one stand in config/,
     // a busy session editing one must not age the other's backups out.
-    try {
+    if (backup) try {
       const backupDir = path.join(path.dirname(this.path), 'backups');
       fs.mkdirSync(backupDir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -73,6 +75,17 @@ export class ConfigStore extends EventEmitter {
     const changed = this.install(normalizeConfig(newConfig));
     this.emit('reload', this.config, changed);
     return { ok: true, errors: [], changed };
+  }
+
+  /**
+   * Set one top-level section of the file as written (not the normalized
+   * copy, so no defaults are baked in) and hot reload. No backup: this is for
+   * the OP list, edited many times a day, which would otherwise age every
+   * real config backup out of the folder.
+   */
+  saveSection(key, value) {
+    const raw = JSON.parse(fs.readFileSync(this.path, 'utf8'));
+    return this.save({ ...raw, [key]: value }, { backup: false });
   }
 
   reload() {
@@ -169,6 +182,7 @@ function normalizeConfig(c) {
   cfg.ui.sparklineSeconds ??= 60;
   cfg.ui.confirmDangerousActions ??= true;
   cfg.ui.pages ??= [];
+  cfg.ops ??= [...DEFAULT_OPS];
 
   cfg.telemetry ??= {};
   cfg.telemetry.sampleRateHz ??= 50;
@@ -361,6 +375,10 @@ export function validateConfig(c) {
     else usedChannels.set(v.channel, v.id);
     for (const k of ['safeState', 'abortState']) {
       if (v[k] && !VALID_STATES.includes(v[k])) err(`${where} (${v.id}): ${k} must be "open" or "closed"`);
+    }
+    // The Overview's tag colour: the same values the Data page's line colours take.
+    if (v.color != null && !cleanColor(v.color)) {
+      err(`${where} (${v.id}): color must be #rrggbb or a preset (series-2..series-6)`);
     }
   }
 
@@ -591,6 +609,18 @@ export function validateConfig(c) {
     err('ui.tankLevel.heightIn must be a positive number of inches');
   }
 
+  // Leak-check presets. The sensor is not checked against the config: the
+  // Overview hides a preset whose PT is gone rather than blocking the save.
+  const leakChecks = c.ui?.leakChecks;
+  if (leakChecks != null && !Array.isArray(leakChecks)) err('ui.leakChecks must be an array');
+  for (const [i, p] of (Array.isArray(leakChecks) ? leakChecks : []).entries()) {
+    const where = `ui.leakChecks[${i}]`;
+    if (!p || typeof p !== 'object') { err(`${where}: must be an object`); continue; }
+    if (typeof p.label !== 'string' || !p.label.trim()) err(`${where}: label must be non-empty text`);
+    if (typeof p.sensor !== 'string' || !p.sensor) err(`${where}: sensor must be a sensor id`);
+    if (p.name != null && typeof p.name !== 'string') err(`${where}: name must be text`);
+  }
+
   // Custom valve alerts. A rule naming a valve that does not exist, or a state
   // the tray does not know, would never fire — which reads as a working alert
   // right up until it matters.
@@ -607,6 +637,8 @@ export function validateConfig(c) {
     if (r.level != null && r.level !== 'minor' && r.level !== 'major') err(`${where}: level must be "minor" or "major"`);
     if (r.message != null && typeof r.message !== 'string') err(`${where}: message must be text`);
   }
+
+  errors.push(...opsProblems(c.ops));
 
   return errors;
 }

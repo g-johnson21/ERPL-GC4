@@ -7,19 +7,26 @@
  * work out from a sparkline and a wristwatch.
  *
  * Timers belong to THIS station. They are kept in localStorage against the
- * wall clock, so moving between the Control Grid, the P&ID and the Data page
+ * wall clock, so moving between the Overview, the P&ID and the Data page
  * (each a fresh page load) does not reset one, but nothing here is sent to the
  * server, recorded in the CSV, or seen by another operator. They command
  * nothing.
+ *
+ * On the Overview they sit docked in its Timers section (timerSection), with
+ * one-click leak-check presets from config `ui.leakChecks`; on every other
+ * page they float in a draggable dock.
  */
 import { bus } from './bus.js';
-import { el, clear, icon, fmtValue, fmtStopwatch, confirmAction, toast } from './util.js';
+import { tabZoom } from './tab-zoom.js';
+import { el, clear, icon, fmtValue, fmtStopwatch, toast } from './util.js';
 
 const STORE_KEY = 'gc4-timers';
 const DOCK_KEY = 'gc4-timer-dock-pos';
 
 let timers = load();
 let dock = null;
+/** The Overview's docked list, when that page has mounted timerSection(). */
+let docked = null;
 let ticker = null;
 
 export function mountTimers() {
@@ -28,6 +35,32 @@ export function mountTimers() {
   placeDock();
   render();
   bus.on('state', captureStartValues);
+}
+
+/**
+ * The Overview's Timers section: the same timers, docked in the page instead
+ * of the floating dock, under a row of leak-check presets. A preset whose PT
+ * is not in this config is left out.
+ */
+export function timerSection() {
+  const presets = (bus.config.ui?.leakChecks || []).filter((p) => sensorFor(p.sensor));
+  const count = el('span.group-count');
+  docked = { list: el('div.tm-list'), count };
+  const node = el('section.sidebar-section.ov-timers', {},
+    el('div.section-title', {}, el('span', {}, 'Timers', count),
+      el('button.timer-icon-btn', { html: icon('plus', 12), title: 'New timer (T)', 'aria-label': 'New timer', onclick: openTimerDialog })),
+    presets.length ? el('div.tm-presets', {}, el('span.eyebrow', { text: 'Leak check' }),
+      presets.map((p) => {
+        const s = sensorFor(p.sensor);
+        const name = p.name || `Leak check — ${tagOf(s)}`;
+        return el('button.btn.sm', {
+          type: 'button', text: p.label, title: `Start "${name}" on ${tagOf(s)} (${s.name})`,
+          onclick: () => start({ name, mode: 'up', durationMs: null, sensor: p.sensor }),
+        });
+      })) : null,
+    docked.list);
+  render();
+  return node;
 }
 
 // ------------------------------------------------------------- the dialog --
@@ -169,16 +202,7 @@ function reset(t) {
   save(); render();
 }
 
-async function remove(t) {
-  // A leak check twenty minutes in is not something to lose to a stray click.
-  if (elapsed(t) > 30000) {
-    const ok = await confirmAction({
-      title: `Remove "${t.name}"?`,
-      message: `It has been running ${fmtStopwatch(elapsed(t))}. This cannot be undone.`,
-      confirmLabel: 'Remove',
-    });
-    if (!ok) return;
-  }
+function remove(t) {
   timers = timers.filter((x) => x !== t);
   save(); render();
 }
@@ -199,8 +223,16 @@ function captureStartValues() {
 
 function render() {
   if (!dock) return;
-  dock.hidden = timers.length === 0;
+  // Docked on the Overview: the floating dock stays hidden there.
+  dock.hidden = Boolean(docked) || timers.length === 0;
   clear(dock);
+  if (docked) {
+    docked.count.textContent = timers.length ? ` · ${timers.length}` : '';
+    docked.list.replaceChildren(...(timers.length ? timers.map(card)
+      : [el('div.empty-note', { text: 'No timers. T or + for a timer; a preset starts a leak check.' })]));
+    if (timers.length) { tick(); startTicker(); } else stopTicker();
+    return;
+  }
   if (!timers.length) { stopTicker(); return; }
 
   dock.append(el('div.timer-dock-grip', {
@@ -246,7 +278,7 @@ function card(t) {
 function tick() {
   const now = Date.now();
   for (const t of timers) {
-    const node = dock.querySelector(`.timer-card[data-timer-id="${t.id}"]`);
+    const node = (docked?.list || dock).querySelector(`.timer-card[data-timer-id="${t.id}"]`);
     if (!node) continue;
     const ms = elapsed(t, now);
 
@@ -325,8 +357,8 @@ function currentPos() {
 function applyDockPos({ x, y }) {
   // Clamped so a dock left at the far edge of a big monitor is still
   // reachable on the laptop at the pad.
-  const maxX = Math.max(0, window.innerWidth - 120);
-  const maxY = Math.max(0, window.innerHeight - 60);
+  const maxX = Math.max(0, window.innerWidth / tabZoom() - 120);
+  const maxY = Math.max(0, window.innerHeight / tabZoom() - 60);
   dock.style.left = `${Math.min(maxX, Math.max(0, x))}px`;
   dock.style.top = `${Math.min(maxY, Math.max(40, y))}px`;
 }
@@ -337,7 +369,7 @@ function startDrag(e) {
   const grip = e.currentTarget;
   const from = { px: e.clientX, py: e.clientY, ...currentPos() };
   grip.setPointerCapture(e.pointerId);
-  const move = (ev) => applyDockPos({ x: from.x + ev.clientX - from.px, y: from.y + ev.clientY - from.py });
+  const move = (ev) => applyDockPos({ x: from.x + (ev.clientX - from.px) / tabZoom(), y: from.y + (ev.clientY - from.py) / tabZoom() });
   const up = () => {
     grip.removeEventListener('pointermove', move);
     grip.removeEventListener('pointerup', up);
@@ -350,6 +382,8 @@ function startDrag(e) {
 }
 
 // ----------------------------------------------------------------- utils --
+
+function tagOf(s) { return s.pid?.tag?.replace(/\n/g, ' ') || s.id; }
 
 function sensorFor(id) {
   if (!id) return null;

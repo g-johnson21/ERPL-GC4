@@ -124,7 +124,7 @@ function loadHardwareConfig(explicitPath, root) {
  * which stand it belongs to (`"stand"`) is checked against the config's
  * `meta.standName`; one that does not say is trusted, as before.
  */
-function checkHardwareStand(hw, standName, explicitPath) {
+export function checkHardwareStand(hw, standName, explicitPath) {
   if (!hw?.stand || !standName) return;
   if (String(hw.stand).toLowerCase() === String(standName).toLowerCase()) return;
   const file = explicitPath || 'config/hardware.json';

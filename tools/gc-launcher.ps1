@@ -104,6 +104,8 @@ $settings = @{
   udpHost        = '192.168.1.50'
   udpPort        = '5000'
   udpListenPort  = '5001'
+  crioHost       = '192.168.1.20'
+  crioPort       = '7400'
   comPort        = ''
   baud           = '921600'
   hardwareConfig = ''
@@ -396,6 +398,8 @@ $DRIVERS = [ordered]@{
   'panda'     = 'PANDA board alone — actuation and the board''s own transducers'
   'serial'    = 'A serial-attached device speaking the GC frame protocol'
   'udp'       = 'A networked device speaking the GC frame protocol over UDP'
+  'crio-sim'  = 'cRIO controller on this computer against a simulated plant (needs Python 3.8+)'
+  'crio'      = 'An NI cRIO controller on the pad network (GC is the operator station)'
 }
 
 Add-Label $gHw 'Driver' 12 30 90 | Out-Null
@@ -410,6 +414,8 @@ $pStand  = Add-Panel $gHw 12 76 544 96
 $pPanda  = Add-Panel $gHw 12 76 544 96
 $pSerial = Add-Panel $gHw 12 76 544 96
 $pUdp    = Add-Panel $gHw 12 76 544 96
+$pCrioSim = Add-Panel $gHw 12 76 544 96
+$pCrio   = Add-Panel $gHw 12 76 544 96
 
 Add-Note $pSim 'Nothing reaches real hardware, so this is the safe way to rehearse a test or train a new operator.' 0 4 540 32 | Out-Null
 
@@ -444,6 +450,14 @@ $txtUdpPort = Add-TextBox $pUdp $settings.udpPort 346 1 70
 Add-Label $pUdp 'Reply port' 0 36 90 | Out-Null
 $txtUdpListen = Add-TextBox $pUdp $settings.udpListenPort 96 33 70
 Add-Note $pUdp 'The port this computer listens on for telemetry coming back.' 176 37 366 | Out-Null
+
+Add-Note $pCrioSim 'Starts the real controller program (python -m controller) on this computer, with the simulator physics as its plant. Nothing reaches real hardware.' 0 4 540 32 | Out-Null
+
+Add-Label $pCrio 'cRIO host' 0 4 90 | Out-Null
+$txtCrioHost = Add-TextBox $pCrio $settings.crioHost 96 1 150
+Add-Label $pCrio 'cRIO port' 262 4 80 | Out-Null
+$txtCrioPort = Add-TextBox $pCrio $settings.crioPort 346 1 70
+Add-Note $pCrio 'The controller listens on the pad network; GC connects to it. The default port is 7400.' 96 27 440 | Out-Null
 
 # ---- network --------------------------------------------------------------
 
@@ -549,6 +563,12 @@ function Get-LaunchArgs {
       $lp = $txtUdpListen.Text.Trim()
       if ($lp) { $a += "--listen-port=$lp" }
     }
+    'crio' {
+      $h = $txtCrioHost.Text.Trim()
+      if ($h) { $a += "--crio-host=$h" }
+      $cp = $txtCrioPort.Text.Trim()
+      if ($cp -and $cp -ne '7400') { $a += "--crio-port=$cp" }
+    }
   }
 
   $a += "--port=$($txtPort.Text.Trim())"
@@ -621,6 +641,9 @@ function Get-Problems {
   if ($driver -eq 'udp' -and -not $txtUdpHost.Text.Trim()) {
     $problems += 'Enter the address of the device to talk to.'
   }
+  if ($driver -eq 'crio' -and -not $txtCrioHost.Text.Trim()) {
+    $problems += 'Enter the address of the cRIO to connect to.'
+  }
 
   if ($driver -eq 'stand') {
     $hw = Get-EffectiveWiring $cfg
@@ -657,6 +680,8 @@ function Update-Form {
     $pPanda.Visible  = ($driver -eq 'panda')
     $pSerial.Visible = ($driver -eq 'serial')
     $pUdp.Visible    = ($driver -eq 'udp')
+    $pCrioSim.Visible = ($driver -eq 'crio-sim')
+    $pCrio.Visible   = ($driver -eq 'crio')
 
     $portText = $txtPort.Text.Trim()
     if ($portText -match '^\d+$') { $lblPort.Text = "The operator pages — http://localhost:$portText" }
@@ -715,7 +740,7 @@ foreach ($c in @($cbDriver, $cbPin, $cbConfig, $cbBaud, $cbStandPort, $cbPandaPo
 foreach ($c in @($chkRemote, $chkSpectator, $chkBrowser, $chkTapStand, $chkTapPanda)) {
   $c.Add_CheckedChanged({ Update-Form })
 }
-foreach ($c in @($txtPort, $txtSpectatorPort, $txtBind, $txtPin, $txtHardware, $txtUdpHost, $txtUdpPort, $txtUdpListen)) {
+foreach ($c in @($txtPort, $txtSpectatorPort, $txtBind, $txtPin, $txtHardware, $txtUdpHost, $txtUdpPort, $txtUdpListen, $txtCrioHost, $txtCrioPort)) {
   $c.Add_TextChanged({ Update-Form })
 }
 
@@ -874,6 +899,8 @@ $settings.spectatorPort  = $txtSpectatorPort.Text.Trim()
 $settings.udpHost        = $txtUdpHost.Text.Trim()
 $settings.udpPort        = $txtUdpPort.Text.Trim()
 $settings.udpListenPort  = $txtUdpListen.Text.Trim()
+$settings.crioHost       = $txtCrioHost.Text.Trim()
+$settings.crioPort       = $txtCrioPort.Text.Trim()
 $settings.baud           = $cbBaud.Text.Trim()
 $settings.hardwareConfig = $txtHardware.Text.Trim()
 $settings.pandaTap       = [bool]$chkTapStand.Checked

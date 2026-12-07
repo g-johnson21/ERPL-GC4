@@ -1,6 +1,10 @@
-/* alerts.js — PT and valve alerts along the bottom of the control screens.
+/* alerts.js — PT and valve alerts, counted on a card in the header.
  *
- * Two kinds of alert share one tray:
+ * The ALERTS card sits immediately left of STATE: a triangle counting MINOR
+ * alerts and a diamond counting MAJOR ones (shapes as well as colours, so it
+ * reads without colour). Hovering, focusing or tapping either opens a popover
+ * under the header listing that level's alerts, with MUTE ALL and SHOW ALL in
+ * its footer. Two kinds of alert are counted:
  *
  *   PT       a pressure sensor outside its own thresholds, the same fields that
  *            already colour its tile and card: warnLow/warnHigh raise a MINOR
@@ -16,29 +20,28 @@
  * Both are edited on the Config page's Alerts tab and applied live, without
  * reloading this screen.
  *
- * What the tray is NOT is an interlock. Nothing here moves a valve or trips an
+ * What the card is NOT is an interlock. Nothing here moves a valve or trips an
  * abort — the stand's trips live on the server (abortAbove, sequence abort
  * conditions). This is the thing that makes sure a human has noticed.
  *
  * MUTE is stand-wide and lives on the server, so muting from the P&ID still
  * holds after switching to the Control Grid, and on every other station. A
- * muted tray collapses to one line that still counts what is active: muting
- * silences the alarm, it does not blind the operator. Each alert can also be
- * dismissed on its own; a dismissed alert comes back if it escalates.
+ * muted card says MUTED and still counts what is active: muting silences the
+ * alarm (tone and flash), it does not blind the operator. Each alert can also
+ * be dismissed on its own on this station: it still counts, its row dims, and
+ * it comes back if it escalates.
  */
 import { bus } from './bus.js';
-import { el, clear, fmtValue, fmtElapsed } from './util.js';
+import { $, el, clear, fmtValue, fmtElapsed } from './util.js';
+import { cssRect, tabZoom } from './tab-zoom.js';
 
 /**
  * How long a channel has to read in bounds before its alert is dropped. A PT
- * sitting on a threshold jitters across it several times a second, and a tray
+ * sitting on a threshold jitters across it several times a second, and a list
  * that blinks rows in and out at that rate is unreadable exactly when it
  * matters. Valve alerts clear at once: a valve does not jitter.
  */
 const CLEAR_HOLD_MS = 1500;
-
-/** Rows shown before the rest are summarised as "+N more". */
-const MAX_ROWS = 5;
 
 const RANK = { minor: 1, major: 2 };
 
@@ -51,22 +54,15 @@ export const VALVE_ALERT_STATES = { open: 'OPEN', closed: 'CLOSED', bb: 'BANG-BA
  *   valve: key `valve:<valve id>:<state>`, plus { valve, state, rule, heldMs }
  */
 const active = new Map();
-let tray = null;
+let card = null;
+/** The P&ID sidebar's WARNINGS terminal, if this page has one: { node, counts, note, body, list }. */
+let section = null;
 
-export function mountAlerts(content) {
-  tray = el('div.alert-tray#alert-tray', { role: 'alert', 'aria-live': 'assertive', hidden: true });
-  document.body.append(tray);
-
-  // Centred over the page's own content, not the window, so the tray never
-  // lands on the control sidebar.
-  const place = () => {
-    const r = content.getBoundingClientRect();
-    tray.style.left = `${r.left + r.width / 2}px`;
-    tray.style.maxWidth = `${Math.max(280, r.width - 32)}px`;
-  };
-  new ResizeObserver(place).observe(content);
-  window.addEventListener('resize', place);
-  place();
+/** Builds the ALERTS card into the header, immediately left of STATE. */
+export function mountAlerts() {
+  card = buildCard();
+  $('#hs-state').before(card);
+  window.addEventListener('resize', () => { if (pop) placePop(); });
 
   bus.on('state', evaluate);
   // Durations keep counting between frames, and after they stop arriving —
@@ -88,7 +84,7 @@ function watched() {
 }
 
 function evaluate() {
-  if (!bus.state || !tray) return;
+  if (!bus.state || !card) return;
   if (bus.config.alerts?.enabled === false) {
     active.clear();
     render();
@@ -215,7 +211,7 @@ function heldFor(valveId, state) {
 // --------------------------------------------------- across page loads --
 
 /**
- * Every page here is its own load, so the tray's memory would otherwise end
+ * Every page here is its own load, so the card's memory would otherwise end
  * at each navigation. Kept in sessionStorage: this tab, this session, and
  * only honoured if written in the last few seconds — an alert remembered from
  * an hour ago is not the alert that is active now.
@@ -252,82 +248,287 @@ function crossed(s, v) {
 
 // ---------------------------------------------------------------- render --
 
-function render() {
-  if (!tray) return;
-  const muted = Boolean(bus.state?.alerts?.muted);
-  const all = [...active.values()].sort((a, b) => RANK[b.level] - RANK[a.level] || a.since - b.since);
-  const shown = all.filter((a) => !a.dismissed || RANK[a.level] > RANK[a.dismissed]);
-  const majors = all.filter((a) => a.level === 'major').length;
+/** Inline SVG shapes, 24-unit box. Minor and major differ in shape, not only colour. */
+const SHAPES = {
+  minor: '<path d="M12 2.5 23 21H1z"/>',
+  // A diamond, not an octagon: at 13px an octagon reads as a circle.
+  major: '<path d="M12 1 23 12 12 23 1 12z"/>',
+};
+const MUTED_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2"'
+  + ' stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4.5v15L7 15H3z" fill="currentColor"/>'
+  + '<path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>';
+const LEVEL_NAME = { minor: 'MINOR', major: 'MAJOR' };
 
-  const mode = !all.length ? 'none' : muted ? 'muted' : shown.length ? 'open' : 'dismissed';
-  tray.hidden = mode === 'none';
-  tray.dataset.mode = mode;
-  tray.dataset.level = majors ? 'major' : 'minor';
-  alarm(mode === 'open' && shown.some((a) => a.level === 'major'));
-  if (mode === 'none') { tray.dataset.sig = ''; return; }
+const isShown = (a) => !a.dismissed || RANK[a.level] > RANK[a.dismissed];
 
-  // Rebuilt only when the SET of rows changes, so a flashing row is not
-  // restarted on every telemetry frame; the text inside is updated in place.
-  const rows = mode === 'open' ? shown.slice(0, MAX_ROWS) : [];
-  const sig = `${mode}|${muted}|${rows.map((a) => `${a.key}:${a.level}`).join(',')}|${all.length}`;
-  if (tray.dataset.sig !== sig) {
-    tray.dataset.sig = sig;
-    clear(tray);
-    tray.append(head(mode, all, shown, majors));
-    for (const a of rows) tray.append(row(a));
-    const more = mode === 'open' ? shown.length - rows.length : 0;
-    if (more > 0) tray.append(el('div.alert-more', { text: `+${more} more active` }));
-  }
-
-  updateHead(mode, all, shown, majors);
-  for (const a of rows) updateRow(a);
+function buildCard() {
+  return el('div.hs-alerts#hs-alerts', { dataset: { muted: 'false', off: 'false' } },
+    el('span.hs-label', {},
+      el('span', { text: 'Alerts' }),
+      el('span.hs-alerts-note#hs-alerts-note')
+    ),
+    el('div.hs-alerts-inds', {}, indicator('minor'), indicator('major')),
+    // Announces a change of the counts; the shapes themselves say nothing to a screen reader.
+    el('span.visually-hidden#hs-alerts-live', { 'aria-live': 'assertive' })
+  );
 }
 
-function head(mode, all, shown, majors) {
+function indicator(level) {
+  const b = el(`button.alert-ind.${level}`, {
+    type: 'button',
+    dataset: { level, n: '0', flash: 'false' },
+    'aria-haspopup': 'dialog',
+    'aria-expanded': 'false',
+    html: `<svg viewBox="0 0 24 24" aria-hidden="true">${SHAPES[level]}</svg><span class="slot alert-n">0</span>`,
+  });
+  // Hover is mouse only: a tap fires pointerenter too, then the click pins it.
+  b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') openPop(level); });
+  b.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') closeSoon(); });
+  b.addEventListener('focus', () => openPop(level));
+  b.addEventListener('focusout', onFocusOut);
+  b.addEventListener('click', () => {
+    if (pop?.level === level && pop.pinned) closePop();
+    else openPop(level, true);
+  });
+  // The popover hangs from <body>, after everything else in tab order: Tab
+  // from an open indicator goes into it rather than past it.
+  b.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.shiftKey || pop?.level !== level) return;
+    const first = pop.node.querySelector('button');
+    if (first) { e.preventDefault(); first.focus(); }
+  });
+  return b;
+}
+
+function render() {
+  if (!card) return;
+  const muted = Boolean(bus.state?.alerts?.muted);
+  const off = bus.config.alerts?.enabled === false;
+  const all = [...active.values()].sort((a, b) => RANK[b.level] - RANK[a.level] || a.since - b.since);
+  // The alarm: an un-muted major nobody here has dismissed. Tone and flash together.
+  const flash = !muted && all.some((a) => a.level === 'major' && isShown(a));
+  alarm(flash);
+
+  card.dataset.muted = String(muted);
+  card.dataset.off = String(off);
+  const note = $('#hs-alerts-note');
+  const noteSig = off ? 'off' : muted ? 'muted' : '';
+  if (note.dataset.sig !== noteSig) {
+    note.dataset.sig = noteSig;
+    note.innerHTML = off ? '· OFF' : muted ? `${MUTED_GLYPH}<span>MUTED</span>` : '';
+  }
+  card.title = off ? 'Alerts are turned off (Config → Alerts)' : '';
+
+  const counts = { minor: 0, major: 0 };
+  for (const a of all) counts[a.level]++;
+  for (const level of ['minor', 'major']) {
+    const ind = card.querySelector(`.alert-ind.${level}`);
+    const n = String(counts[level]);
+    if (ind.dataset.n !== n) {
+      ind.dataset.n = n;
+      ind.lastChild.textContent = n;
+      ind.setAttribute('aria-label', `${n} ${level} alert${n === '1' ? '' : 's'}`);
+    }
+    // Set only on change, so the flash is not restarted every frame.
+    const f = String(level === 'major' && flash);
+    if (ind.dataset.flash !== f) ind.dataset.flash = f;
+  }
+  const live = $('#hs-alerts-live');
+  const said = `${counts.major} major, ${counts.minor} minor alerts${muted ? ', muted' : ''}`;
+  if (live.textContent !== said) live.textContent = said;
+
+  if (pop) renderPop(all, muted, off);
+  if (section) renderSection(all, counts, muted, off);
+}
+
+// --------------------------------------------------------------- popover --
+
+/**
+ * The open list: { level, node, pinned }. Hung from <body> under the header,
+ * because the header's segments clip what is inside them. Opened by hover
+ * (closing after a short delay, so the pointer can cross into it), by focus,
+ * or by a click/tap, which pins it until a second click or a press outside.
+ * Escape does not close it: Escape is the stand's ABORT.
+ */
+let pop = null;
+let closeTimer = null;
+const CLOSE_DELAY_MS = 250;
+
+function openPop(level, pin = false) {
+  cancelClose();
+  if (pop && pop.level !== level) closePop();
+  if (!pop) {
+    const node = el('div.alert-pop', { role: 'dialog', 'aria-label': `${LEVEL_NAME[level]} alerts`, dataset: { level } });
+    node.addEventListener('pointerenter', cancelClose);
+    node.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') closeSoon(); });
+    node.addEventListener('focusout', onFocusOut);
+    document.body.append(node);
+    pop = { level, node, pinned: false };
+    document.addEventListener('pointerdown', onOutside, true);
+    card.querySelector(`.alert-ind.${level}`).setAttribute('aria-expanded', 'true');
+    render();
+  }
+  pop.pinned ||= pin;
+}
+
+function closePop() {
+  cancelClose();
+  if (!pop) return;
+  card.querySelector(`.alert-ind.${pop.level}`).setAttribute('aria-expanded', 'false');
+  pop.node.remove();
+  pop = null;
+  document.removeEventListener('pointerdown', onOutside, true);
+}
+
+function closeSoon() {
+  if (!pop || pop.pinned) return;
+  cancelClose();
+  closeTimer = setTimeout(closePop, CLOSE_DELAY_MS);
+}
+
+function cancelClose() {
+  clearTimeout(closeTimer);
+  closeTimer = null;
+}
+
+const inside = (n) => n instanceof Node && (card.contains(n) || pop?.node.contains(n));
+
+function onOutside(e) {
+  if (!inside(e.target)) closePop();
+}
+
+function onFocusOut(e) {
+  // A rebuild of the list drops focus to <body> (relatedTarget null) — not a move away.
+  if (!pop || pop.pinned || !e.relatedTarget || inside(e.relatedTarget)) return;
+  closeSoon();
+}
+
+function placePop() {
+  const r = cssRect(card.querySelector(`.alert-ind.${pop.level}`));
+  const vw = document.documentElement.clientWidth / tabZoom();
+  pop.node.style.top = `${cssRect($('.app-header')).bottom}px`;
+  pop.node.style.left = `${Math.max(8, Math.min(r.left - 8, vw - pop.node.offsetWidth - 8))}px`;
+}
+
+function renderPop(all, muted, off) {
+  const node = pop.node;
+  const rows = all.filter((a) => a.level === pop.level);
+  const anyDismissed = all.some((a) => !isShown(a));
+
+  const sig = `${muted}|${off}|${anyDismissed}|${rows.map((a) => `${a.key}:${isShown(a)}`).join(',')}`;
+  rebuild(node, sig, () => [
+    el('div.alert-pop-head', {},
+      el('span', { text: `${LEVEL_NAME[pop.level]} alerts` }),
+      el('span.alert-pop-count', { text: String(rows.length) }),
+      muted ? el('span.alert-pop-muted', { html: `${MUTED_GLYPH}<span>Muted</span>` }) : null
+    ),
+    rows.length
+      ? el('div.alert-list', {}, rows.map(row))
+      : el('div.alert-empty', { text: off ? 'Alerts are turned off (Config → Alerts).' : `No ${pop.level} alerts.` }),
+    foot(muted, anyDismissed)
+  ]);
+  for (const a of rows) updateRow(a, node);
+  placePop();
+}
+
+/**
+ * Rebuilt only when the SET of rows changes (or what the footer offers), so
+ * hover and focus survive telemetry frames; the text inside is updated in place.
+ */
+function rebuild(node, sig, build) {
+  if (node.dataset.sig === sig) return;
+  node.dataset.sig = sig;
+  const focused = node.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
+  clear(node);
+  node.append(...build().filter(Boolean));   // Node.append would print a null as "null"
+  if (focused) node.querySelector(`[data-focus-key="${CSS.escape(focused)}"]`)?.focus();
+}
+
+// ------------------------------------------------------ warnings terminal --
+
+/**
+ * The P&ID sidebar's WARNINGS section, in place of the event log: every
+ * active alert, majors first and then oldest first, in the popover's rows
+ * with the card's triangle / diamond in front. Same footer, same actions.
+ * chrome.js mounts it; render() keeps it live.
+ */
+export function warningsSection() {
+  const counts = el('span.warn-counts', {}, warnCount('minor'), warnCount('major'));
+  const note = el('span.warn-note');
+  const list = el('div.log-list.warn-list');   // .log-list: sidebar-fit.js measures the section around it
+  const body = el('div.warn-foot');
+  const node = el('div.sidebar-section.grow.warn-section', {},
+    el('div.section-title', {}, el('span', { text: 'Warnings' }), note, counts),
+    el('div.log-panel', {}, list, body)
+  );
+  section = { node, counts, note, body, list };
+  return node;
+}
+
+function warnCount(level) {
+  return el(`span.warn-count.${level}`, {
+    dataset: { n: '0' },
+    html: `<svg viewBox="0 0 24 24" aria-hidden="true">${SHAPES[level]}</svg><span class="slot">0</span>`,
+  });
+}
+
+function renderSection(all, counts, muted, off) {
+  const { counts: countsNode, note, body, list } = section;
+  for (const level of ['minor', 'major']) {
+    const c = countsNode.querySelector(`.warn-count.${level}`);
+    const n = String(counts[level]);
+    if (c.dataset.n !== n) {
+      c.dataset.n = n;
+      c.lastChild.textContent = n;
+      c.title = `${n} ${level} alert${n === '1' ? '' : 's'}`;
+    }
+  }
+  const noteSig = off ? 'off' : muted ? 'muted' : '';
+  if (note.dataset.sig !== noteSig) {
+    note.dataset.sig = noteSig;
+    note.innerHTML = off ? 'Off' : muted ? `${MUTED_GLYPH}<span>Muted</span>` : '';
+  }
+
+  const anyDismissed = all.some((a) => !isShown(a));
+  rebuild(list, `${off}|${all.map((a) => `${a.key}:${a.level}:${isShown(a)}`).join(',')}`, () => (all.length
+    ? all.map((a) => {
+        const r = row(a);
+        r.prepend(el('span.alert-shape', { html: `<svg viewBox="0 0 24 24" aria-hidden="true">${SHAPES[a.level]}</svg>` }));
+        return r;
+      })
+    : [el('div.alert-empty', { text: off ? 'Alerts are turned off (Config → Alerts).' : 'No active warnings' })]));
+  rebuild(body, `${muted}|${anyDismissed}`, () => [foot(muted, anyDismissed)]);
+  for (const a of all) updateRow(a, list);
+}
+
+function foot(muted, anyDismissed) {
   const canMute = !bus.spectator;
-  const muted = mode === 'muted';
-  return el('div.alert-head', {},
-    el('span.alert-count#alert-count'),
-    el('span.alert-spacer'),
+  if (!canMute && !anyDismissed) return null;
+  return el('div.alert-pop-foot', {},
     // Dismissed-but-active alerts get a way back without waiting for them to
     // escalate.
-    mode === 'dismissed' || (mode === 'open' && shown.length < all.length)
-      ? el('button.alert-btn', {
+    anyDismissed
+      ? el('button.btn.sm', {
+          type: 'button',
           text: 'SHOW ALL',
-          title: 'Show the alerts you dismissed',
+          dataset: { focusKey: 'show-all' },
+          title: 'Bring back the alerts you dismissed on this station',
           onclick: () => { for (const a of active.values()) a.dismissed = null; render(); },
         })
       : null,
     canMute
-      ? el('button.alert-btn.mute', {
+      ? el('button.btn.sm', {
+          type: 'button',
           text: muted ? 'UNMUTE' : 'MUTE ALL',
+          dataset: { focusKey: 'mute' },
           title: muted
-            ? 'Bring the alert tray and its tone back, on every station'
-            : 'Silence the alert tray and its tone on every station until unmuted.\n'
-              + 'Active alerts are still counted on this line.',
+            ? 'Bring the alert tone and flash back, on every station'
+            : 'Silence the alert tone and flash on every station until unmuted.\n'
+              + 'Active alerts are still counted on the ALERTS card.',
           onclick: () => bus.setAlertsMuted(!muted),
         })
       : null
   );
-}
-
-function updateHead(mode, all, shown, majors) {
-  const count = tray.querySelector('#alert-count');
-  if (!count) return;
-  const minors = all.length - majors;
-  const parts = [];
-  if (majors) parts.push(`${majors} MAJOR`);
-  if (minors) parts.push(`${minors} MINOR`);
-  const summary = parts.join(' · ');
-  // Named for what is in it, so a glance says whether it is pressure or a
-  // valve left somewhere too long.
-  const kinds = new Set(all.map((a) => a.kind));
-  const what = kinds.size > 1 ? 'ALERTS' : kinds.has('valve') ? 'VALVE ALERT' : 'PT OUT OF BOUNDS';
-  count.textContent = mode === 'muted'
-    ? `ALERTS MUTED — ${summary} active`
-    : mode === 'dismissed'
-      ? `${summary} active — dismissed`
-      : `${what} — ${summary}`;
 }
 
 function row(a) {
@@ -335,24 +536,27 @@ function row(a) {
     ? (a.valve.pid?.tag || a.valve.id).replace(/\n/g, ' ')
     : a.sensor.pid?.tag?.replace(/\n/g, ' ') || a.sensor.id;
   const id = a.kind === 'valve' ? a.valve.id : a.sensor.id;
-  return el(`div.alert-row.${a.level}.${a.kind}`, { dataset: { key: a.key } },
-    el('span.alert-sev', { text: a.level === 'major' ? 'MAJOR' : 'MINOR' }),
+  return el(`div.alert-row.${a.level}.${a.kind}`, { dataset: { key: a.key, dismissed: String(!isShown(a)) } },
     el('span.alert-tag', { text: tag, title: id }),
     el('span.alert-name'),
     el('span.alert-val'),
     el('span.alert-bound'),
     el('span.alert-age'),
-    el('button.alert-x', {
-      text: '✕',
-      title: 'Dismiss this alert on this station. It comes back if it gets worse.',
-      'aria-label': `Dismiss ${id} alert`,
-      onclick: () => { a.dismissed = a.level; render(); },
-    })
+    isShown(a)
+      ? el('button.alert-x', {
+          type: 'button',
+          text: '✕',
+          title: 'Dismiss this alert on this station. It still counts, and comes back if it gets worse.',
+          'aria-label': `Dismiss ${id} alert`,
+          dataset: { focusKey: `x:${a.key}` },
+          onclick: () => { a.dismissed = a.level; render(); },
+        })
+      : el('span')
   );
 }
 
-function updateRow(a) {
-  const node = tray.querySelector(`.alert-row[data-key="${CSS.escape(a.key)}"]`);
+function updateRow(a, root) {
+  const node = root.querySelector(`.alert-row[data-key="${CSS.escape(a.key)}"]`);
   if (!node) return;
   const set = (sel, text) => {
     const n = node.querySelector(sel);

@@ -466,6 +466,14 @@ Four tabs:
   sequence being edited, an amber playhead follows it live. Esc is **not** an
   editor key: it is ABORT, on this page as on every other. The file stores
   absolute times, so what the sequencer executes is unchanged.
+- **Scripts** — only on the cRIO drivers (`--driver=crio`, `--driver=crio-sim`).
+  StandScript files from `scripts/<stand>/`: an editor with the checker's
+  diagnostics, and a live view of the controller's running sequence, rules,
+  trips, variables, parameters and faults. A script sequence appears in the
+  sidebar beside the autosequences; one with a hold point shows its message and a
+  PROCEED button (hold SHIFT). A saved script is applied only if the controller
+  takes it: a refusal keeps the previous program and says why here and on the
+  `CONFIG DIFFERS` chip. See `docs/crio/SCRIPTING.md`.
 - **Alerts** — every PT in one table: major low, minor low, minor high, major
   high, blank for no bound, with the live reading coloured by what the bounds
   being typed would make of it. These are each sensor's own
@@ -1028,7 +1036,8 @@ The same asymmetry, one layer up, in the browser:
 > Every command toward safe takes a bare click.
 
 That covers opening a valve (on the Control Grid *and* the P&ID), starting an
-autosequence, and enabling a bang-bang controller. Closing a valve, stopping a
+autosequence, answering a script's hold point with PROCEED, and enabling a
+bang-bang controller. Closing a valve, stopping a
 sequence, disabling a controller, SAFE ALL, DISARM and ABORT all take one click,
 with nothing held.
 
@@ -1917,11 +1926,20 @@ correctly months later, after the stand has been rebuilt twice.
 | `+` / `-` | Zoom the P&ID |
 | `L` | Lock / unlock the P&ID view |
 | `Ctrl+S` | Save the configuration (Config page) |
+| `Ctrl+S` | Save the script file (Scripts page) |
+| `Ctrl+Space` | Open completion (Scripts page editor) |
+| `Ctrl+Shift+Enter` | New `# %%` cell (Scripts page editor) |
+| `Tab` / `Shift+Tab` | Indent / dedent the line or every selected line (Scripts page editor) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo (Scripts page editor) |
 | `Shift` + a sequence's key | Run that autosequence (see below) |
 
 **Escape aborts, from any page and from inside any text field.** A panic key that
 only works when focus happens to be in the right place is not a panic key. It
 fires without a confirmation, because that is the point.
+
+The Scripts page editor keeps this rule: it handles Tab, Enter, Backspace, Ctrl+S, Ctrl+Z / Ctrl+Y,
+Ctrl+Space and Ctrl+Shift+Enter, and **nothing else, Escape above all**. Its completion list is
+dismissed by clicking elsewhere or typing on, never by Escape, so Escape aborts with the list open too.
 
 The single exception is an **open dialog**, which keeps Escape as its own cancel.
 Otherwise dismissing the ARM confirmation would trip the stand — the one moment

@@ -2,163 +2,6 @@
    components.css — valve controls, sensor tiles, sidebar widgets, log, tables
    ========================================================================== */
 
-/* ------------------------------------------------------------ valve grid */
-
-.valve-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
-  gap: 8px;
-}
-
-.valve-btn {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 9px 10px 10px 11px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  overflow: hidden;
-  transition: background-color .1s, border-color .1s;
-}
-/* The group colour is a 2px tick down the left edge -- identity, not state. */
-.valve-btn::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 2px;
-  background: var(--group-color, var(--idle));
-  opacity: .85;
-}
-.valve-btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-2); }
-.valve-btn:disabled { opacity: .45; cursor: not-allowed; }
-.valve-btn:focus-visible { outline: 1px solid var(--text-muted); outline-offset: 1px; }
-
-.valve-btn .v-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-/* The tag, under the name. Monospace and quiet: it is the cross-reference an
-   operator confirms and says on comms, not the thing they scan for. */
-.valve-btn .v-id {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
-  letter-spacing: .02em;
-  line-height: 1.3;
-  /* Never wrap and never shrink. A tag folded onto two lines pushes this
-     card's state row out of line with its neighbours', and a truncated one is
-     the wrong thing to lose -- it is the identifier an operator reads back on
-     comms. The type chip below gives way instead. */
-  white-space: nowrap;
-  flex: none;
-}
-.valve-btn .v-type {
-  /* The least important thing on the card, so it is what yields when the row
-     runs out of width. */
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  text-transform: uppercase;
-  letter-spacing: .08em;
-  color: var(--text-faint);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 0 4px;
-}
-/* The name now leads the card. `min-height` reserves two lines on every card
-   whether or not this one wraps, so a long name cannot shove one card's state
-   row out of line with its neighbours'. */
-.valve-btn .v-name {
-  font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
-  line-height: 1.3;
-  min-height: 2.6em;
-}
-/* The state readout: caps mono in a hairline box, like a segmented control
-   showing its active half. Colour arrives only when the valve is open. */
-.valve-btn .v-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 5px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  font-family: var(--mono);
-  font-weight: 500;
-  font-size: var(--fs-sm);
-  letter-spacing: .1em;
-  background: var(--bg);
-  color: var(--text-faint);
-}
-.valve-btn .v-state .led {
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
-
-.valve-btn[data-state="open"] .v-state {
-  background: var(--ok-bg);
-  border-color: color-mix(in srgb, var(--ok) 50%, transparent);
-  color: var(--ok);
-  font-weight: 600;
-}
-.valve-btn[data-state="open"] .v-state .led { box-shadow: 0 0 6px currentColor; }
-.valve-btn[data-state="open"] { border-color: color-mix(in srgb, var(--ok) 30%, var(--border)); }
-
-/* Igniters and other momentary/pyro actuators read as hazardous when live. */
-.valve-btn[data-hazard="true"][data-state="open"] .v-state {
-  background: var(--danger-bg);
-  border-color: var(--danger);
-  color: var(--danger);
-}
-.valve-btn[data-hazard="true"][data-state="open"] { border-color: var(--danger); }
-.valve-btn[data-hazard="true"][data-state="open"] .v-state .led { animation: pulse 1s ease-in-out infinite; }
-
-/* Coil current sense — a diagnostic, so it stays quiet unless it disagrees
-   with the commanded state. */
-.valve-btn .v-dc {
-  margin-top: 3px;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  letter-spacing: .03em;
-  text-align: center;
-  color: var(--text-faint);
-}
-.valve-btn .v-dc[data-mismatch="true"] {
-  color: var(--warn);
-  font-weight: 600;
-}
-
-.valve-btn .v-lock {
-  position: absolute;
-  top: 8px; right: 8px;
-  color: var(--text-faint);
-}
-.valve-btn .v-lock svg { width: 12px; height: 12px; display: block; }
-
-/* ------------------------------------------------------------ sensor grid */
-
-.sensor-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--scols, 4), minmax(0, 1fr));
-  gap: 10px;
-}
-
 /* ------------------------------------------------- data page: one screen */
 
 /* The Data page claims the viewport so the column grid below has a definite
@@ -224,37 +67,34 @@
   min-height: 0;
 }
 
-/* Panel head: an eyebrow, not a banner. The group colour lives in the
-   swatch; the label itself stays in the quiet ink every other label uses. */
+/* Panel head: eyebrow + count over a hairline. No group colour: config's
+   group colours are arbitrary (thermocouples gold would read as selection),
+   and the label already names the group. */
 .dash-panel > .col-head {
   height: var(--col-head);
   flex: none;
   display: flex;
   align-items: center;
   gap: 7px;
-  font-family: var(--mono);
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text-faint);
   min-width: 0;
   border-bottom: 1px solid var(--border);
 }
 .col-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .col-count {
-  font-family: var(--mono);
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   color: var(--text-faint);
   margin-right: auto;
 }
-.dash-panel > .col-head .group-swatch { background: var(--group-color); }
-/* A panel of your own (Watch, say) mixes groups: its swatch is hollow. */
-.dash-panel[data-custom="true"] > .col-head .group-swatch {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--text-muted);
-}
+/* The panel TARE is a faint text button until pointed at. */
+.dash-panel > .col-head .tare-chip:not(.on):not(:hover):not(:focus-visible) { border-color: transparent; }
 
 .panel-body {
   flex: 1;
@@ -296,15 +136,150 @@
 
 /* ------------------------------------------------- large card: watching */
 
-.sensor-card.sz-large { padding: 8px 10px 7px 11px; }
-.sensor-card.sz-large .s-name { font-size: var(--fs-base); color: var(--text); }
-.sensor-card.sz-large .s-value { font-size: 30px; min-height: 34px; letter-spacing: -0.04em; }
+.sensor-card.sz-large { padding: 8px 10px 7px; }
+.sensor-card.sz-large .s-name { font-size: var(--fs-lg); }
+.sensor-card.sz-large .s-value { font-size: 28px; }
 .sensor-card.sz-large .s-units { font-size: var(--fs-base); }
-/* The big reading leaves a narrow lane no room for the rate beside it, so
-   there it drops under the reading instead of clipping. */
-.sensor-card.sz-large .s-value { flex-wrap: wrap; row-gap: 0; }
-.sensor-card.sz-large .s-rate { font-size: var(--fs-sm); letter-spacing: 0; }
-.sensor-card.sz-large .s-bar { height: 3px; }
+
+/* ------------------------------------------ data page: plots, not cards */
+
+/* No plate and no border: a title row (line swatch, name, faint tag, the
+   reading), then the trace, whose axis lines and labels are
+   drawn by spark.js. Plots are separated by space alone; the line is the
+   brightest thing. Scoped to the dashboard — the Control Grid's strip keeps
+   its cards. */
+.dash .panel-col > .sensor-card,
+.dash .panel-col > .sensor-card[data-status] {
+  background: none;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0 4px;
+}
+.dash .sensor-card .s-top { justify-content: flex-start; gap: 6px; }
+.dash .sensor-card .s-name { flex: 0 1 auto; }
+.dash .sensor-card .s-id { flex: 0 2 auto; }
+.dash .sensor-card .s-value { margin-left: auto; padding-left: 6px; }
+.dash .sensor-card .s-swatch {
+  flex: none;
+  align-self: center;
+  width: 10px;
+  height: 2px;
+  background: var(--line, var(--trace));
+}
+/* Out of limits: name, swatch, reading and line all take the alarm colour. */
+.dash .sensor-card[data-status="warn"] .s-name { color: var(--warn); }
+.dash .sensor-card[data-status="warn"] .s-swatch { background: var(--warn); }
+.dash .sensor-card[data-status="danger"] .s-name { color: var(--danger); }
+.dash .sensor-card[data-status="danger"] .s-swatch { background: var(--danger); }
+/* A board transducer had a dashed outline; with no outline, the tag says it. */
+.dash .sensor-card[data-board="true"] .s-id::after { content: " · BOARD"; }
+.dash.editing .panel-col > .sensor-card:hover { outline: 1px dashed var(--border-strong); outline-offset: 1px; }
+
+/* A combined graph: the title row is a legend, one entry per line, wrapping
+   when the lane is narrow. Each entry carries its own alarm colour. */
+.sensor-card.multi { display: flex; flex-direction: column; }
+.s-legend { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; flex: none; min-width: 0; }
+.lg-entry { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
+.lg-swatch {
+  flex: none;
+  align-self: center;
+  width: 10px;
+  height: 2px;
+  padding: 0;
+  border: none;
+  background: var(--line, var(--trace));
+}
+/* In Customize the swatch is the colour picker: a bigger target. */
+.lg-swatch-btn { width: 14px; height: 10px; border-radius: 1px; cursor: pointer; }
+.lg-name { font-size: var(--fs-md); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lg-entry .s-id { font-size: var(--fs-sm); font-stretch: 87.5%; color: var(--text-faint); white-space: nowrap; }
+.lg-value { display: inline-flex; align-items: baseline; gap: 3px; font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+.lg-value .s-num { display: inline-block; text-align: right; }
+.lg-value .s-units { font-size: var(--fs-sm); font-weight: 400; color: var(--text-faint); }
+.sensor-card.sz-large .lg-value { font-size: var(--fs-xl); }
+.lg-entry .tare-chip { margin-left: 0; }
+.lg-split { padding: 0 4px; }
+.lg-entry[data-status="warn"] :is(.lg-name, .lg-value) { color: var(--warn); }
+.lg-entry[data-status="warn"] .lg-swatch { background: var(--warn); }
+.lg-entry[data-status="danger"] :is(.lg-name, .lg-value) { color: var(--danger); }
+.lg-entry[data-status="danger"] .lg-swatch { background: var(--danger); }
+.lg-entry[data-status="stale"] .lg-value { color: var(--text-faint); }
+.lg-entry[data-board="true"] .s-id::after { content: " · BOARD"; }
+.sensor-card.multi .s-spark { margin-top: 3px; }
+@media (max-width: 760px) {
+  .dash .sensor-card.multi { display: flex; }
+  .dash .sensor-card.multi .s-spark { width: 100%; min-height: 64px; }
+}
+
+/* Dragging a plot onto the middle of another combines them. */
+.dash.editing [data-sensor].merge-over { outline: 2px solid var(--gold); outline-offset: 1px; }
+.dash-ghost .dg-merge { display: none; color: var(--gold); font-weight: 600; }
+.dash-ghost.merge .dg-merge { display: inline; }
+.dash-ghost.merge .dg-copy { display: none; }
+.cp-select { max-width: 240px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 2px 4px; }
+.cp-add { align-self: flex-end; padding: 1px 10px; }
+
+/* Hover readout over a combined graph: one row per line. */
+.st-line { display: flex; align-items: baseline; gap: 7px; }
+.st-line .st-sw { flex: none; align-self: center; width: 10px; height: 2px; background: var(--sw); }
+.st-line .st-value { margin: 0 0 0 auto; padding-left: 10px; }
+
+/* Line colour picker (Customize › a channel's tools). */
+.color-btn .cp-dot { display: block; width: 9px; height: 9px; border-radius: 1px; background: var(--line, var(--trace)); }
+.color-pop {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.cp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.cp-row { display: flex; flex-wrap: wrap; gap: 5px; max-width: 178px; }
+.cp-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--sw);
+  cursor: pointer;
+}
+/* Default is the theme's own trace colour; a faint diagonal marks it as "none chosen". */
+.cp-swatch.cp-default {
+  background: linear-gradient(135deg, var(--sw) 0 46%, var(--surface) 46% 54%, var(--sw) 54%);
+}
+.cp-swatch.active { outline: 2px solid var(--gold); outline-offset: 1px; }
+.cp-custom { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.cp-custom input {
+  width: 30px;
+  height: 22px;
+  padding: 0 1px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+}
+/* The same picker as a Config valve field (channel-editor.js colorField). */
+.ch-field .cp-row { max-width: none; margin-bottom: 6px; }
+.ch-field .cp-custom input { width: 30px; flex: none; }
 
 /* ----------------------------------------------- compact line: on-the-page */
 
@@ -318,19 +293,12 @@
   height: 28px;
   padding: 0 8px 0 8px;
   border: 1px solid var(--border);
-  border-left: 2px solid var(--group-color, var(--border));
   border-radius: var(--radius);
   background: var(--surface);
   min-width: 0;
   overflow: hidden;
 }
-.sensor-row[data-board="true"] { border-style: dashed; border-left-style: solid; }
-.sensor-row .s-status {
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  background: var(--ok);
-  flex: none;
-}
+.sensor-row[data-board="true"] { border-style: dashed; }
 .sensor-row .r-name {
   flex: 1 1 80px;
   min-width: 40px;
@@ -400,18 +368,15 @@
 }
 @container (min-width: 470px) { .sensor-row .r-stats { display: inline-flex; } }
 
-.sensor-row[data-status="warn"] { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); border-left-color: var(--group-color, var(--border)); }
-.sensor-row[data-status="warn"] .s-status { background: var(--warn); }
+.sensor-row[data-status="warn"] { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
 .sensor-row[data-status="warn"] .r-value { color: var(--warn); }
 .sensor-row[data-status="danger"] {
   border-color: var(--danger);
-  border-left-color: var(--group-color, var(--danger));
   background: color-mix(in srgb, var(--danger) 9%, var(--surface));
 }
-.sensor-row[data-status="danger"] .s-status { background: var(--danger); animation: pulse 1s ease-in-out infinite; }
 .sensor-row[data-status="danger"] .r-value { color: var(--danger); }
-.sensor-row[data-status="stale"] { opacity: .55; }
-.sensor-row[data-status="stale"] .s-status { background: var(--idle); }
+/* No data: the dashes go faint; the name stays readable. */
+.sensor-row[data-status="stale"] .r-value { color: var(--text-faint); }
 
 /* ------------------------------------------------------ customizing mode */
 
@@ -560,7 +525,10 @@ body.dash-dragging .lane-slot { background: color-mix(in srgb, var(--text) 4%, t
   top: 3px;
   right: 3px;
   z-index: 2;
-  display: none;
+  display: flex;
+  /* Hidden but still in the tab order, so the tools are reachable by keyboard. */
+  opacity: 0;
+  pointer-events: none;
   align-items: center;
   gap: 3px;
   padding: 2px;
@@ -568,7 +536,8 @@ body.dash-dragging .lane-slot { background: color-mix(in srgb, var(--text) 4%, t
   background: var(--surface-2);
   box-shadow: 0 0 0 1px var(--border-strong);
 }
-.dash.editing [data-sensor]:hover > .item-tools { display: flex; }
+.dash.editing [data-sensor]:hover > .item-tools,
+.dash.editing [data-sensor]:focus-within > .item-tools { opacity: 1; pointer-events: auto; }
 .sensor-row > .item-tools { top: 50%; transform: translateY(-50%); }
 
 .panel-empty {
@@ -618,14 +587,12 @@ body.dash-dragging .lane-slot { background: color-mix(in srgb, var(--text) 4%, t
 .dash-ghost.copy .dg-copy { display: inline; }
 body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-select: none; }
 
+/* A sensor card (Data page, Control Grid readouts): name, reading, then the
+   tag and rate in one faint line. Hierarchy by size and ink, no accents. */
 .sensor-card {
-  padding: 6px 8px 5px 9px;
+  padding: 6px 8px 5px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
-  /* The group's colour, as a 2px tick rather than a fill: LOX blue and Fuel
-     red have to be identifiable at a glance without turning the value itself
-     into something that competes with the alarm colours. */
-  border-left: 2px solid var(--group-color, var(--border));
   background: var(--surface);
   position: relative;
   overflow: hidden;
@@ -643,7 +610,6 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 /* Why a DAQ channel has no reading (page-data.js showDaqFault). */
 .sensor-card .s-daq {
   flex: none;
-  margin-left: auto;
   font-family: var(--mono);
   font-size: var(--fs-2xs);
   font-weight: 500;
@@ -653,13 +619,11 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   border-radius: var(--radius-sm);
   padding: 0 4px;
 }
-/* The name leads. It is what an operator scans for on a wall of cards, so it
-   is the biggest, boldest thing on the card — the tag below confirms. */
+/* The name is what an operator scans for; the tag under it confirms. */
 .sensor-card .s-name {
-  font-size: var(--fs-md);
+  font-size: var(--fs-base);
   line-height: 1.25;
-  font-weight: 500;
-  letter-spacing: -0.005em;
+  font-weight: 400;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -669,60 +633,29 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .sensor-card .s-sub {
   display: flex;
   align-items: center;
-  line-height: 1.2;
+  line-height: 1.3;
   gap: 6px;
-  margin: 0 0 1px;
+  min-height: 16px;        /* the tare chip's height, so hover never moves the trace */
   flex: none;
   min-width: 0;
 }
 .sensor-card .s-id {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  color: var(--text-muted);
-  flex: none;
-}
-.sensor-card .s-ch {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
   color: var(--text-faint);
-  flex: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
-/* A bang-bang board's own transducer. It sits in its tank's column, in tag
-   order, because that is where an operator looks for it -- but it is not a DAQ
-   channel: it is absent from the recorded CSV, it does not tare with the rest
-   of the column, and it is the one reading a controller acts on directly.
-   A dashed outline and a lit `board L` marker say so without adding a row. */
-.sensor-card[data-board="true"] {
-  border-style: dashed;
-  border-left-style: solid;
-}
-.sensor-card[data-board="true"] .s-ch {
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.sensor-card .s-status {
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  background: var(--ok);
-  flex: none;
-}
+/* A bang-bang board's own transducer: not a DAQ channel, not in the CSV, not
+   tared with its column. A dashed outline says so; the tooltip says why. */
+.sensor-card[data-board="true"] { border-style: dashed; }
 /* ---------------------------------------------------------- tare controls */
 
 /* Sits between the tag and the status dot. Quiet until a channel is actually
    zeroed, then it carries the offset — a tared channel reading 0 psi looks
    exactly like an untared one, so the offset has to be on the face of it. */
-/* Measured link rate, inside its link chip. Quieter than the LIVE/age text
-   beside it: the chip's first job is still to say whether the link is up. */
-.chip-rate {
-  margin-left: 5px;
-  padding-left: 5px;
-  border-left: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-  font-variant-numeric: tabular-nums;
-  opacity: .72;
-}
-
 .tare-chip {
   margin-left: auto;
   padding: 1px 6px;
@@ -775,42 +708,30 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .data-table td.tare-cell .tare-chip { margin-left: 0; }
 .data-table td.tare-cell .tare-chip + .tare-chip { margin-left: 3px; }
 
+/* The reading: the brightest thing on the card. */
 .sensor-card .s-value {
   display: flex;
   align-items: baseline;
   gap: 4px;
-  font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-xl);
   font-weight: 600;
-  letter-spacing: -0.03em;
   line-height: 1.1;
-  min-height: 22px;        /* reserve the row so cards never change height */
+  color: var(--text);
+  white-space: nowrap;
   flex: none;
 }
 
-/* Rate of change, beside the reading it belongs to. Direction is carried by
-   both an arrow and a colour: colour alone is unreadable to a red-green
-   colourblind operator, and this is a number people act on. */
+/* Rate of change: small and faint. Direction is the arrow (▲ ▼ –); a rising
+   tank is not a warning, so it gets no state colour. */
 .s-rate {
   margin-left: auto;
-  font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 400;
   letter-spacing: 0;
   white-space: nowrap;
   color: var(--text-faint);
-}
-.s-rate[data-dir="up"] { color: var(--warn); }
-.s-rate[data-dir="down"] { color: var(--info); }
-/* The Control Grid's strip is barely a hundred pixels wide, so the rate gets
-   its own row there rather than sharing one with the reading. */
-#readout-strip .s-rate {
-  display: block;
-  margin: 1px 0 0;
-  font-size: var(--fs-xs);
-  line-height: 1.25;
 }
 /* Right-aligned in a reserved box: the decimal point holds still and the
    units label never moves, however many digits the reading has. */
@@ -819,42 +740,10 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   text-align: right;
   flex: none;
 }
-/* Window min/max, in the tag row beside the channel. Deliberately quiet — it
-   is reference, not the live value — but on the face of the card, because
-   reading a peak off a tooltip is not something anyone does with one hand on
-   the abort button.
-
-   Shrinks and clips before the tare chip does: on a stand with enough sensor
-   groups to make the columns narrow, losing a digit of MAX is survivable and
-   losing the button that zeroes the channel is not. */
-.sensor-card .s-stat {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
-  white-space: nowrap;
-}
-.sensor-card .s-stat:first-of-type { margin-left: 2px; }
-.sensor-card .s-stat i {
-  font-style: normal;
-  font-weight: 500;
-  letter-spacing: .08em;
-  opacity: .62;
-  flex: none;
-}
-/* Narrower than this page is built for, the cards are too tight to hold them
-   and they clip down to "MI MA", which is noise wearing a label's clothes.
-   The Table view and the card's tooltip both still carry the exact figures. */
-/* Measured against the panel column, not the viewport: lanes are different
-   widths, and a 3x lane has room the 1x lane beside it does not. */
-@container (max-width: 250px) {
-  .sensor-card .s-stat { display: none; }
-}
+/* TARE on a card shows on hover or focus; an applied offset always shows. */
+.sensor-card .tare-chip { margin-left: 0; }
+.sensor-card .tare-chip:not(.on) { opacity: 0; }
+.sensor-card:hover .tare-chip, .sensor-card .tare-chip:focus-visible { opacity: 1; }
 .stat-slot {
   display: inline-block;
   text-align: left;
@@ -862,7 +751,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 }
 /* Units: smaller and dimmer than the number they follow, always. */
 .sensor-card .s-units {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: 400;
   letter-spacing: 0;
   color: var(--text-faint);
@@ -876,108 +765,44 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   flex: 1 1 0;
   height: 0;
   min-height: 0;
-  margin-top: 2px;
-}
-.sensor-card .s-bar {
-  height: 2px;
-  background: var(--surface-3);
-  border-radius: 1px;
-  overflow: hidden;
   margin-top: 3px;
-  flex: none;
-}
-.sensor-card .s-bar i {
-  display: block;
-  height: 100%;
-  background: var(--text-faint);
-  border-radius: 1px;
-  transition: width .1s linear;
 }
 
-.sensor-card[data-status="warn"] {
-  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
-  border-left-color: var(--group-color, var(--border));
-}
-.sensor-card[data-status="warn"] .s-status,
-.sensor-card[data-status="warn"] .s-bar i { background: var(--warn); }
+/* Out of limits is the one thing allowed to be loud. */
+.sensor-card[data-status="warn"] { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
 .sensor-card[data-status="warn"] .s-value { color: var(--warn); }
-
 .sensor-card[data-status="danger"] {
   border-color: var(--danger);
-  border-left-color: var(--group-color, var(--danger));
   background: color-mix(in srgb, var(--danger) 7%, var(--surface));
 }
-.sensor-card[data-status="danger"] .s-status,
-.sensor-card[data-status="danger"] .s-bar i { background: var(--danger); }
 .sensor-card[data-status="danger"] .s-value { color: var(--danger); }
-.sensor-card[data-status="danger"] .s-status { animation: pulse 1s ease-in-out infinite; }
+/* No data: the dashes go faint; the name stays readable. */
+.sensor-card[data-status="stale"] .s-value { color: var(--text-faint); }
 
-.sensor-card[data-status="stale"] { opacity: .55; }
-.sensor-card[data-status="stale"] .s-status { background: var(--idle); }
-
-/* ---------------------------------------------------------- sidebar: ARM */
+/* -------------------------------------------- sidebar: ABORT (ARM: header) */
 
 .arm-panel { display: flex; flex-direction: column; gap: 6px; }
 
-/* ARM / DISARM read as one segmented control: caps mono, hairline, the
-   active half lit. Armed is the one place a solid red fill is allowed
-   besides ABORT -- the stand is live and nothing else on screen may look
-   like that. */
-.arm-btn {
-  flex: 1;
-  padding: 10px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text-faint);
-  font: inherit;
-  font-family: var(--mono);
-  font-weight: 500;
-  font-size: var(--fs-md);
-  letter-spacing: .14em;
-  cursor: pointer;
-}
-.arm-btn:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
-.arm-btn:disabled { opacity: .4; cursor: not-allowed; }
-
-.arm-btn.arm[data-active="true"] {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: #fff;
-  font-weight: 700;
-  animation: armed-glow 2s ease-in-out infinite;
-}
-@keyframes armed-glow {
-  0%,100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 55%, transparent); }
-  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--danger) 0%, transparent); }
-}
-.arm-btn.disarm[data-active="true"] {
-  background: var(--ok-bg);
-  border-color: color-mix(in srgb, var(--ok) 60%, transparent);
-  color: var(--ok);
-  font-weight: 600;
-}
-
-/* ABORT stays the loudest control on the station -- MODERN_GUI.md's one
-   deliberate exception to "neutral buttons". Solid red, caps, and a hazard
-   hairline inset so it is not just another red rectangle. */
+/* ABORT stays the loudest control on the station: the one solid red block,
+   caps, and the ERPL cut, which nothing else in the sidebar carries. The fill
+   is --danger pulled a step darker so the white caps hold their contrast. */
 .abort-btn {
   width: 100%;
-  padding: 14px;
-  border-radius: var(--radius-sm);
-  border: 1px solid #f87171;
-  background: #dc2626;
-  box-shadow: inset 0 0 0 3px #dc2626, inset 0 0 0 4px rgb(255 255 255 / 28%);
+  padding: 15px 14px;
+  border: none;
+  border-radius: 0;
+  clip-path: var(--cut-path);
+  background: color-mix(in srgb, var(--danger) 80%, #000);
   color: #fff;
   font: inherit;
-  font-family: var(--mono);
   font-weight: 700;
-  font-size: var(--fs-lg);
+  font-size: 17px;
   letter-spacing: .3em;
   cursor: pointer;
 }
-.abort-btn:hover { background: #ef4444; box-shadow: inset 0 0 0 3px #ef4444, inset 0 0 0 4px rgb(255 255 255 / 40%); }
-.abort-btn:active { background: #b91c1c; }
+.abort-btn:hover { background: var(--danger); }
+.abort-btn:active { background: color-mix(in srgb, var(--danger) 65%, #000); }
+.abort-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 
 .abort-banner {
   padding: 8px 10px;
@@ -988,33 +813,29 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   font-size: var(--fs-md);
   margin-top: 8px;
 }
-.abort-banner strong { display: block; font-family: var(--mono); font-size: var(--fs-sm); font-weight: 600; letter-spacing: .1em; }
+.abort-banner strong { display: block; font-size: var(--fs-sm); font-weight: 700; font-stretch: 75%; letter-spacing: .1em; }
 
-/* --------------------------------------------------- sidebar: bang-bang */
+/* ------------------------------------------------------ bang-bang cards */
 
+/* No box: one card above the other, split by a hairline and space. The
+   pressure the board regulates on is the hero; every setting sits in one
+   compact grid of eyebrow-labelled boxes; colour appears only for state. */
+#bb-list { display: grid; grid-template-columns: minmax(0, 1fr); }
 .bb-card {
-  border: 1px solid var(--border);
-  /* Its tank's colour down the left edge, the same tick a sensor card and a
-     readout tile carry. The LOX and Fuel cards are otherwise identical
-     panels sitting one above the other, and the operations they offer — VENT,
-     ABORT SIDE — are ones where picking the wrong card is the whole failure. */
-  border-left: 2px solid var(--group-color, var(--border));
-  border-radius: var(--radius);
-  background: var(--surface);
-  padding: 9px 10px 10px;
-  margin-bottom: 8px;
+  position: relative;
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--border);
 }
-.bb-card:last-child { margin-bottom: 0; }
+.bb-card:first-child { border-top: none; padding-top: 0; }
 .bb-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 70px max-content;
-  grid-template-areas: 'name push side' 'source push tare';
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'name side' 'source tare';
   align-items: center;
-  gap: 4px 3px;
-  margin-bottom: 8px;
+  gap: 1px 6px;
 }
-.bb-name { grid-area: name; font-size: var(--fs-md); font-weight: 500; }
-.bb-sub { grid-area: source; font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-faint); }
+.bb-name { grid-area: name; font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
+.bb-sub { grid-area: source; font-size: var(--fs-sm); font-stretch: 87.5%; color: var(--text-faint); }
 .bb-name, .bb-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Which of the board's two buses this controller is. The letter is the one
@@ -1022,198 +843,141 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .bb-side {
   grid-area: side;
   justify-self: end;
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  font-weight: 500;
-  letter-spacing: .08em;
-  padding: 1px 5px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-muted);
-  flex: none;
-}
-
-/* The compact push button spans the title and source rows beside BUS/TARE,
-   so it never wraps into a new row or shifts the pressure readout down. */
-.bb-head .bb-push {
-  grid-area: push;
-  width: 70px;
-  height: 36px;
-  margin: 0;
-  padding: 2px 4px;
-  white-space: pre-line;
-  line-height: 1.3;
-  font-family: var(--mono);
   font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
-  color: var(--text-muted);
-  background: var(--surface-2);
+  color: var(--text-faint);
 }
 .bb-config-tools { grid-area: tare; display: flex; align-items: center; justify-content: flex-end; gap: 3px; }
 .bb-config-tools .tare-chip { margin-left: 0; }
 .bb-head .tare-chip:disabled { opacity: .35; cursor: not-allowed; }
 
-/* The ground station's own reading of the same tank, and the gap. Small on
-   purpose: it is a cross-check, not the number being regulated. */
-.bb-compare {
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
-  margin: -4px 0 7px;
-  min-height: 12px;
-}
-
-.bb-overrides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 7px; }
-.bb-overrides .btn[data-on="true"] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
-
-.bb-lim-check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 7px;
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.bb-lim-check input { margin: 0; }
-
-/* Predictive shutoff sits with the auto-vent checkbox but reads as a switch:
-   everything else in this panel is a number the loop uses, and this changes
-   how the loop runs. Muted to the same weight as its neighbour so it does not
-   compete with the enable control below the panel. */
-.bb-lim-toggle {
-  margin-top: 8px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-muted);
-  gap: 7px;
-}
-.bb-lim-toggle .track { width: 28px; height: 16px; }
-.bb-lim-toggle .track::after { width: 10px; height: 10px; }
-.bb-lim-toggle input:checked + .track::after { transform: translateX(12px); }
-/* Disarmed, the board refuses to turn this on — so the row says so by being
-   unavailable rather than by accepting a click the server will refuse. */
-.bb-lim-toggle:has(input:disabled) { opacity: .45; cursor: not-allowed; }
-/* On, it is worth seeing from the collapsed card: the press trace it produces
-   is not the same experiment as one recorded without it. */
-.bb-lim-toggle:has(input:checked) { color: var(--ok); }
-
 .bb-readout {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-family: var(--mono);
+  margin: 6px 0 1px;
   font-variant-numeric: tabular-nums;
-  margin-bottom: 8px;
 }
-.bb-readout .now { font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.03em; display: inline-block; text-align: right; flex: none; }
-.bb-readout .tgt { font-size: var(--fs-xs); color: var(--text-faint); }
+.bb-readout .now { font-size: 30px; font-weight: 600; line-height: 1.05; display: inline-block; text-align: right; flex: none; color: var(--text); }
+.bb-readout .tgt { font-size: var(--fs-sm); color: var(--text-faint); }
+/* The loop's state, as the BOARD reports it: a word in its state colour.
+   `warn` covers the states where the screen is not current — a lost
+   heartbeat or a config the board has not confirmed. */
 .bb-readout .out {
   margin-left: auto;
-  font-size: var(--fs-2xs);
-  font-weight: 500;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .1em;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
   color: var(--idle);
 }
-/* Toned by what the BOARD reports, not by anything this browser computed.
-   `warn` covers the states where the screen is not current — a lost heartbeat
-   or a config the board has not confirmed — which read very differently from
-   a loop that is simply off. */
-.bb-readout .out[data-tone="ok"] { background: var(--ok-bg); color: var(--ok); }
-.bb-readout .out[data-tone="warn"] { background: var(--warn-bg); color: var(--warn); }
-.bb-readout .out[data-tone="danger"] { background: var(--danger-bg); color: var(--danger); }
+.bb-readout .out[data-tone="ok"] { color: var(--ok); }
+.bb-readout .out[data-tone="warn"] { color: var(--warn); }
+.bb-readout .out[data-tone="danger"] { color: var(--danger); }
+
+/* The ground station's own reading of the same tank, and the gap. Small on
+   purpose: it is a cross-check, not the number being regulated. */
+.bb-compare {
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  min-height: 15px;
+  margin-bottom: 5px;
+}
 
 .bb-track {
   position: relative;
   height: 4px;
   border-radius: 1px;
   background: var(--surface-3);
-  margin-bottom: 9px;
+  margin-bottom: 10px;
   overflow: hidden;
 }
 .bb-track .band {
   position: absolute;
   top: 0; bottom: 0;
-  background: color-mix(in srgb, var(--group-color, var(--accent)) 45%, transparent);
+  background: color-mix(in srgb, var(--group-color, var(--idle)) 45%, transparent);
 }
 .bb-track .needle {
   position: absolute;
   top: -2px; bottom: -2px;
   width: 2px;
   background: var(--text);
-  border-radius: 0;
 }
-
-/* The GN2 card's extras: the live PT selector, and the overpressure close
-   marked on the track in danger red, beside the band it must sit above. */
-.bb-track .gn2-op {
-  position: absolute;
-  top: 0; bottom: 0;
-  width: 2px;
-  background: var(--danger);
-}
+/* The GN2 card's overpressure close, on the track in danger red. */
+.bb-track .gn2-op { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--danger); }
 .gn2-pt { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
 .gn2-pt .field { margin: 0; }
 .gn2-pt select { flex: 1; min-width: 0; }
-.gn2-limits { grid-template-columns: 1fr 1fr 1fr; margin-bottom: 7px; }
 
-.bb-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 7px; }
-.bb-inputs .field { margin-bottom: 2px; }
-
-.bb-config-actions { display: grid; gap: 4px; margin-bottom: 8px; }
-.bb-config-status { font-size: var(--fs-xs); color: var(--text-faint); }
-.bb-config-status[data-pending="true"] { color: var(--warn); }
+/* Every setting, three to a row: eyebrow over a right-aligned number. */
+.bb-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px 8px;
+  margin-bottom: 9px;
+}
+.bb-card .field {
+  display: block;
+  margin: 0 0 3px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bb-card input[type="number"] {
+  min-width: 0;
+  padding: 3px 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .bb-card input[data-dirty="true"] { border-color: var(--warn); }
-
-/* Duty-cycle limits and trips. When collapsed, the summary keeps the live
-   values readable without opening the inputs. */
-.bb-limits {
-  border-top: 1px solid var(--border);
-  margin: 0 0 8px;
-  padding-top: 6px;
-}
-.bb-limits > summary {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-  cursor: pointer;
-  list-style: none;
-  font-size: var(--fs-xs);
+/* A live note under a field (the COPV and GOX windows: time left, psi to go). */
+.bb-f-sub { display: block; min-height: 1.2em; margin-top: 2px; font-size: var(--fs-2xs); font-stretch: 87.5%; color: var(--text-faint); font-variant-numeric: tabular-nums; text-align: right; }
+/* A value shown, not edited: same box metrics, no box. */
+.bb-ro {
+  display: block;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
-  user-select: none;
 }
-.bb-limits > summary::-webkit-details-marker { display: none; }
-.bb-limits > summary::before {
-  content: "▸";
-  font-size: var(--fs-2xs);
-  color: var(--text-faint);
-  transition: transform .12s;
+
+.bb-checks { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 9px; }
+.bb-lim-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-md);
+  color: var(--text-muted);
+  cursor: pointer;
 }
-.bb-limits[open] > summary::before { transform: rotate(90deg); }
-.bb-limits > summary:hover { color: var(--text); }
-.bb-lim-title { font-family: var(--mono); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; flex: none; }
-/* The values get their own full-width row rather than sharing the title's.
-   Four settings do not fit beside a label in a 280px sidebar, and an
-   ellipsised limit is worse than no limit shown at all. */
-.bb-lim-sum {
-  flex-basis: 100%;
-  margin-left: 15px;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  line-height: 1.4;
-  color: var(--text-faint);
-}
-/* Open, the inputs below say the same thing with more precision. */
-.bb-limits[open] .bb-lim-sum { display: none; }
-.bb-lim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 7px; }
-.bb-lim-grid .field { margin-bottom: 2px; }
+.bb-lim-check input { margin: 0; }
+/* Predictive shutoff reads as a switch: it changes how the loop runs. */
+.bb-lim-toggle { font-size: var(--fs-md); color: var(--text-muted); gap: 7px; }
+.bb-lim-toggle .track { width: 28px; height: 16px; }
+.bb-lim-toggle .track::after { width: 10px; height: 10px; }
+.bb-lim-toggle input:checked + .track::after { transform: translateX(12px); }
+/* Disarmed, the board refuses to turn this on — unavailable, not refused. */
+.bb-lim-toggle:has(input:disabled) { opacity: .45; cursor: not-allowed; }
+.bb-lim-toggle:has(input:checked) { color: var(--ok); }
+
+.bb-config-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; min-height: 24px; }
+.bb-config-status { font-size: var(--fs-sm); color: var(--text-faint); }
+.bb-config-status[data-pending="true"] { color: var(--warn); }
+.bb-config-actions .bb-push { flex: none; }
+
+.bb-overrides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.bb-overrides .btn[data-on="true"] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
 
 .toggle {
   display: flex;
@@ -1288,36 +1052,11 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   font-weight: 600;
 }
 
-/* Keep both regulators in view with their limits expanded. Inputs retain
-   their labels and the enable/vent/abort controls remain separate targets. */
 .sidebar-col.regulators > .sidebar-section { padding: 8px; }
-#bb-list { display: grid; gap: 8px; }
-.bb-card { padding: 7px 8px; margin-bottom: 0; }
-.bb-head {
-  grid-template-areas: 'name name name' 'source push side' 'source push tare';
-  margin-bottom: 4px;
-}
-.bb-readout { margin-bottom: 4px; }
-.bb-compare { margin: 0 0 4px; }
-.bb-track { margin-bottom: 5px; }
-.bb-inputs { gap: 5px; margin-bottom: 5px; }
-.bb-card input[type="number"] { min-width: 0; padding: 4px 6px; }
-.bb-limits { margin-bottom: 5px; padding-top: 4px; }
-.bb-lim-grid { gap: 4px 5px; margin-top: 4px; }
-.bb-lim-check, .bb-lim-toggle { margin-top: 5px; }
-.bb-config-actions { margin-bottom: 5px; }
-.bb-card .toggle.lg { padding: 5px 7px; font-size: var(--fs-xs); gap: 7px; }
+.bb-card .toggle.lg { padding: 6px 8px; font-size: var(--fs-xs); gap: 8px; }
 .bb-card .toggle.lg .track { width: 36px; height: 20px; }
 .bb-card .toggle.lg .track::after { width: 12px; height: 12px; }
 .bb-card .toggle.lg input:checked + .track::after { transform: translateX(16px); }
-.bb-overrides { margin-top: 5px; }
-
-/* Always one tank above the other, whatever the window. On a short screen
-   the sidebar zooms out to fit (sidebar-fit.js) rather than putting the two
-   cards side by side: side by side the LOX and fuel cards swap places on the
-   screen depending on its shape, and where a card is is part of how an
-   operator knows which tank they are about to act on. */
-#bb-list { grid-template-columns: minmax(0, 1fr); }
 
 /* ---- collapsing a card (chrome.js collapsibleCard). The chevron sits in the
    card's top-right corner; collapsed, the card is one line -- name, live
@@ -1328,7 +1067,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   width: 20px; height: 20px; border-color: transparent;
 }
 .bb-card-toggle svg { transition: transform .15s ease; }
-.bb-card .bb-name { padding-right: 22px; }
+.bb-card:has(> .bb-card-toggle) .bb-head { padding-right: 24px; }
 .bb-card.collapsed .bb-card-toggle svg { transform: rotate(-90deg); }
 /* Folded: the body is clipped to nothing but stays laid out (sidebar-fit.js
    measures it there), and the summary line stands in for it. */
@@ -1384,9 +1123,9 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-faint);
   max-width: 100%; overflow: hidden;
 }
-.bb-strip-loop i { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--border-strong); }
+.bb-strip-loop i { width: 8px; height: 8px; border-radius: 1px; border: 1px solid var(--border-strong); }
 .bb-strip-loop[data-on="true"] { color: var(--ok); }
-.bb-strip-loop[data-on="true"] i { background: var(--ok); border-color: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.bb-strip-loop[data-on="true"] i { background: var(--ok); border-color: var(--ok); }
 
 /* --------------------------------------------------- sidebar: sequences */
 
@@ -1410,11 +1149,11 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   border: none;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--text);
   font: inherit;
   font-weight: 400;
-  font-size: var(--fs-md);
+  font-size: var(--fs-base);
   cursor: pointer;
   text-align: left;
 }
@@ -1430,8 +1169,8 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 }
 .seq-btn .seq-meta {
   margin-left: auto;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
   color: var(--text-faint);
 }
 .seq-btn .seq-key { margin: 0; flex: none; }
@@ -1444,10 +1183,10 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 }
 
 .seq-running {
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--info) 55%, var(--border));
   border-radius: var(--radius);
   padding: 9px 10px;
-  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  background: color-mix(in srgb, var(--info) 7%, var(--surface));
   margin-bottom: 8px;
 }
 .seq-running .sr-head {
@@ -1474,7 +1213,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .seq-running .sr-bar i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--info);
   transition: width .1s linear;
 }
 
@@ -1482,7 +1221,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 
 /* Lives in the header popover now — see .rec-files in base.css. */
 .file-list {
-  max-height: 46vh;
+  max-height: calc(46vh / var(--tab-zoom, 1));
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1509,6 +1248,15 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 }
 .file-row a:hover { color: var(--accent); text-decoration: underline; }
 .file-row .fsize { color: var(--text-faint); font-family: var(--mono); font-size: var(--fs-xs); flex: none; }
+/* A second group in the same list: the controller's own recording. */
+.file-group {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
 
 /* ---------------------------------------------------------------- log */
 
@@ -1523,17 +1271,16 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   min-height: 0;          /* without this the list refuses to shrink and spills */
   overflow-y: auto;
   overscroll-behavior: contain;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.5;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--bg);
   padding: 2px 0;
 }
 .log-line { display: flex; gap: 8px; padding: 2px 8px; color: var(--text-muted); }
 .log-line:hover { background: var(--surface-3); }
-.log-line .lt { color: var(--text-faint); flex: none; }
+.log-line .lt { color: var(--text-faint); flex: none; font-stretch: 87.5%; }
 .log-line .lm { word-break: break-word; }
 .log-line[data-level="abort"] .lm { color: var(--danger); font-weight: 600; }
 .log-line[data-level="error"] .lm { color: var(--danger); }
@@ -1590,7 +1337,7 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .data-table td.st-stale { color: var(--text-faint); }
 
 .table-wrap {
-  max-height: calc(100vh - var(--header-h) - 130px);
+  max-height: calc(100vh / var(--tab-zoom, 1) - var(--header-h) - 130px);
   overflow: auto;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -1721,11 +1468,20 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   gap: 14px;
   max-width: 1100px;
 }
+/* The JSON editor is the whole canvas of its pane: no box of its own, the
+   pane's edge (gold while typing) is its edge. */
 .config-editor {
   width: 100%;
-  min-height: calc(100vh - var(--header-h) - 230px);
+  font-family: var(--code);
+  font-variant-numeric: normal;
+  min-height: calc(100vh / var(--tab-zoom, 1) - var(--header-h) - 190px);
   tab-size: 2;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--bg);
 }
+.config-editor:focus { outline: none; }
 /* Validation status: a chip in the action bar; problems drop down under it. */
 .config-status-wrap { position: relative; }
 .config-status { cursor: pointer; font: inherit; font-family: var(--mono); font-size: var(--fs-xs); }
@@ -1735,14 +1491,14 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   top: calc(100% + 6px);
   right: 0;
   z-index: 30;
-  width: min(520px, 80vw);
-  max-height: 50vh;
+  width: min(520px, calc(80vw / var(--tab-zoom, 1)));
+  max-height: calc(50vh / var(--tab-zoom, 1));
   overflow-y: auto;
   padding: 8px 11px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
-  box-shadow: 0 8px 24px rgb(0 0 0 / .35);
+  box-shadow: var(--shadow-lg);
   font-size: var(--fs-md);
   color: var(--text);
 }
@@ -1760,6 +1516,53 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .card h3 { margin: 0 0 4px; font-size: var(--fs-lg); font-weight: 400; letter-spacing: -0.015em; }
 .card p { margin: 0 0 12px; font-size: var(--fs-md); color: var(--text-muted); }
 
+/* ---- config regions (STYLE_GUIDE §5 Config). Every part of a Config tab and
+   of the Scripts page is its own surface, so a list, an editor and an
+   inspector never read as one sheet:
+     list / nav pane   .cfg-pane          --surface
+     editing canvas    .cfg-pane.canvas   --bg inside a --border-strong frame
+     inspector / form  .cfg-pane.insp     --surface-2
+   each topped by a 32px --surface-3 band with an eyebrow title. The region
+   holding keyboard focus gets the gold edge: that is "where you are". */
+.cfg-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.cfg-pane.canvas { background: var(--bg); border-color: var(--border-strong); }
+.cfg-pane.insp { background: var(--surface-2); }
+.cfg-pane:focus-within { border-color: var(--gold); }
+.cfg-pane:focus { outline: none; }
+.cfg-pane-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  background: var(--surface-3);
+  border-bottom: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+}
+/* Panes that scroll on their own keep their band in view. */
+.sq .cfg-pane > .cfg-pane-head, .sc .cfg-pane > .cfg-pane-head { position: sticky; top: 0; z-index: 3; }
+.cfg-pane-head .eyebrow { margin: 0; color: var(--text-muted); }
+.cfg-pane-head .sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
+  color: var(--text-faint);
+}
+.cfg-pane-head > .end { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+
 /* ------------------------------------------------ general settings ---- */
 
 /* Settings read as a list of questions, grouped: the name and what it does
@@ -1774,8 +1577,8 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   gap: 28px 40px;
   align-items: start;
 }
-.settings-group h3 { margin: 0 0 4px; }
-.settings-rows { border-top: 1px solid var(--border); }
+.settings-rows { padding: 0 12px; }
+.setting-row:last-child { border-bottom: none; }
 .setting-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 176px;
@@ -1800,16 +1603,6 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   font-size: var(--fs-xs);
   color: var(--text-faint);
 }
-.setting-color { display: flex; align-items: center; gap: 8px; width: 100%; }
-.setting-color input[type="color"] {
-  width: 32px; height: 26px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  cursor: pointer;
-}
-.setting-hex { font-family: var(--mono); font-size: var(--fs-md); color: var(--text-muted); }
 .setting-ctl .toggle { gap: 10px; }
 .setting-state {
   width: 26px;
@@ -1834,22 +1627,22 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   border-bottom: 1px solid var(--border);
   margin-bottom: 12px;
 }
-/* Step tabs, as in a wizard: dim until active, then bright ink and a
-   one-pixel underline in the same ink. */
+/* Where you are: dim until active, then bright ink over a 2px gold rule. */
 .tab {
   padding: 7px 14px;
   border: none;
-  border-bottom: 1px solid transparent;
+  border-bottom: 2px solid transparent;
   background: transparent;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font: inherit;
-  font-size: var(--fs-md);
+  font-size: var(--fs-base);
   font-weight: 400;
+  text-decoration: none;
   cursor: pointer;
   margin-bottom: -1px;
 }
-.tab:hover { color: var(--text-muted); }
-.tab.active { color: var(--text); border-bottom-color: var(--text); }
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); border-bottom-color: var(--gold); }
 
 /* ------------------------------------------ autosequence editor -------- */
 
@@ -1879,28 +1672,20 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .content.seq-tab { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .content.seq-tab > #cfg-panel { flex: 1; min-height: 0; }
 
-/* Picker | editor. No cards: two regions split by one hairline (§4). */
+/* Four regions, each its own surface (.cfg-pane): the sequence list, the
+   timeline canvas (toolbar band + lanes), the script and the inspector. */
 .sq {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
+  gap: 8px;
   height: 100%;
+  padding: 8px 0 10px;
 }
 .sq.empty .sq-toolbar, .sq.empty .sq-tl, .sq.empty .sq-lower { display: none; }
 
-/* ---- picker: an eyebrow header, then 28px rows; active = a surface step. */
-.sq-picker {
-  border-right: 1px solid var(--border);
-  padding: 12px 10px 12px 0;
-  overflow-y: auto;
-  min-height: 0;
-}
-.sq-picker-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 4px 8px 8px;
-}
-.sq-pick-list { display: flex; flex-direction: column; gap: 1px; }
+/* ---- picker: a band, then 28px rows; active = a surface step + the gold edge. */
+.sq-picker { overflow-y: auto; }
+.sq-pick-list { display: flex; flex-direction: column; gap: 1px; padding: 4px; }
 .sq-pick {
   display: flex;
   align-items: center;
@@ -1918,7 +1703,8 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   transition: background .1s, color .1s;
 }
 .sq-pick:hover { background: var(--surface-2); color: var(--text); }
-.sq-pick.active { background: var(--surface-3); color: var(--text); }
+.sq-pick.active { background: var(--surface-3); color: var(--text); box-shadow: inset 2px 0 0 var(--gold); }
+.sq-pick:focus-visible { outline: 1px solid var(--gold); outline-offset: -1px; }
 .sq-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sq-pick-dur {
   font-family: var(--mono);
@@ -1976,16 +1762,17 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .icon-sq.play.on { color: var(--text); background: var(--surface-3); }
 
 /* ---- editor */
-.sq-main { min-width: 0; min-height: 0; padding-left: 16px; display: flex; flex-direction: column; }
+.sq-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .sq-head, .sq-toolbar { flex: none; }
 
-.sq-head { padding: 8px 0 8px; }
+/* The open sequence's title sits on the page, above its canvas: a section
+   title (15px), one step under the page's own. */
+.sq-head { padding: 2px 2px 8px; }
 .sq-head-main { display: flex; align-items: center; gap: 10px; }
 .sq-name {
   font: inherit;
-  font-size: var(--fs-xl);
-  font-weight: 400;
-  letter-spacing: -0.025em;
+  font-size: var(--fs-lg);
+  font-weight: 600;
   color: var(--text);
   background: transparent;
   border: 1px solid transparent;
@@ -2025,18 +1812,30 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
   border-radius: var(--radius-sm);
 }
 .sq-flag.bad { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); display: inline-flex; gap: 4px; align-items: center; }
+/* The sidebar button's style, as a word in the colour that button will carry. */
+.sq-flag[data-style="safe"] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
+.sq-flag[data-style="caution"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.sq-flag[data-style="danger"], .sq-flag[data-style="abort"] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .sq-empty { display: flex; gap: 12px; align-items: center; color: var(--text-faint); padding: 24px 0; }
 
-/* ---- toolbar strip */
+/* ---- the timeline canvas: the toolbar is its band, the lanes its --bg body,
+   one --border-strong frame round both (gold while either holds focus). */
 .sq-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 18px;
-  padding: 7px 0;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  gap: 6px 18px;
+  min-height: 32px;
+  padding: 3px 10px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-bottom-color: var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
 }
+.sq-toolbar .eyebrow { color: var(--text-muted); }
+.sq-toolbar:focus-within, .sq-toolbar:has(+ .sq-tl:focus-within) { border-color: var(--gold); border-bottom-color: var(--border); }
+.sq-tl:focus-within, .sq-toolbar:focus-within + .sq-tl { border-color: var(--gold); }
+.sq-tl:focus { outline: none; }
 .sq-tool { display: flex; align-items: center; gap: 7px; }
 .sq-tool.right { margin-left: auto; }
 .sq-toolbar .seg button { min-width: 26px; }
@@ -2057,7 +1856,10 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 .sq-tl {
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
-  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-top: none;
+  border-radius: 0 0 var(--radius) var(--radius);
   flex: none;
   /* A long lane list scrolls; the gutter and the plot scroll together.
      The splitter under it sets --sq-tl-h. */
@@ -2084,7 +1886,6 @@ body.dash-dragging, body.dash-dragging * { cursor: grabbing !important; user-sel
 }
 .gut-lane[data-kind="events"] { align-items: flex-start; padding-top: 7px; }
 .gut-lane[data-kind="events"] .gut-name { color: var(--text-faint); font-size: var(--fs-sm); }
-.gut-tick { width: 2px; align-self: stretch; margin: 6px 0; background: var(--tick); border-radius: 1px; flex: none; }
 .gut-text { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.15; }
 .gut-name { font-size: var(--fs-md); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gut-tag { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2327,38 +2128,38 @@ body.sq-dragging, body.sq-dragging * { cursor: grabbing !important; }
 .sq-lower {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--sq-insp-w, 380px);
+  gap: 8px;
   flex: 1;
   min-height: 120px;
   position: relative;
 }
 
-/* Splitters: a 7px grab strip centred on the hairline it moves. */
+/* Splitters: the 8px gutter between two regions is the grab strip. */
 .sq-split-h, .sq-split-v { position: relative; z-index: 5; touch-action: none; }
-.sq-split-h { flex: none; height: 7px; margin: -4px 0 -3px; cursor: row-resize; }
+.sq-split-h { flex: none; height: 8px; cursor: row-resize; }
 .sq-split-v {
   position: absolute;
   top: 0; bottom: 0;
-  right: calc(var(--sq-insp-w, 380px) - 4px);
-  width: 7px;
+  right: var(--sq-insp-w, 380px);
+  width: 8px;
   cursor: col-resize;
 }
 .sq-split-h::after, .sq-split-v::after {
   content: '';
   position: absolute;
-  background: var(--accent);
+  background: var(--text-faint);
   opacity: 0;
   transition: opacity .12s;
 }
-.sq-split-h::after { left: 0; right: 0; top: 3px; height: 1px; }
-.sq-split-v::after { top: 0; bottom: 0; left: 3px; width: 1px; }
+.sq-split-h::after { left: 0; right: 0; top: 3px; height: 2px; }
+.sq-split-v::after { top: 0; bottom: 0; left: 3px; width: 2px; }
 .sq-split-h:hover::after, .sq-split-v:hover::after,
 .sq-split-h.active::after, .sq-split-v.active::after { opacity: 1; }
 body.sq-resizing-y, body.sq-resizing-y * { cursor: row-resize !important; user-select: none; }
 body.sq-resizing-x, body.sq-resizing-x * { cursor: col-resize !important; user-select: none; }
-.sq-script { padding: 12px 16px 16px 0; border-right: 1px solid var(--border); min-width: 0; overflow-y: auto; }
-.sq-inspector { padding: 0 0 16px 16px; min-width: 0; overflow-y: auto; }
-.panel-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
-.panel-sub { font-size: var(--fs-sm); color: var(--text-faint); }
+/* Script (a list: --surface) | inspector (--surface-2); both scroll under their band. */
+.sq-script, .sq-inspector { overflow-y: auto; }
+.sq-script > .sc-list, .sq-script > .sq-warnings, .sq-script > .sq-note { margin: 8px 10px 12px; }
 
 /* The script: a countdown sheet. Time and gap in mono, then what happens. */
 .sc-list { display: flex; flex-direction: column; }
@@ -2428,31 +2229,41 @@ body.sq-resizing-x, body.sq-resizing-x * { cursor: col-resize !important; user-s
 /* During a preview, what has already fired dims. */
 .sc-row.passed, .sc-time.passed { opacity: .45; }
 
-/* Inspector: step tabs (§5.8), then one form. */
+/* Inspector: its band is the step tabs (eyebrow caps, the active one over a
+   gold rule like the page tabs), then one form. */
 .sq-tabs {
+  flex: none;
   display: flex;
+  align-items: stretch;
   gap: 2px;
+  height: 32px;
+  padding: 0 4px;
+  background: var(--surface-3);
   border-bottom: 1px solid var(--border);
-  margin-bottom: 12px;
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
   position: sticky;
   top: 0;
-  z-index: 1;
-  background: var(--bg);
+  z-index: 3;
 }
 .sq-tabs button {
-  padding: 10px 10px 7px;
+  padding: 2px 8px 0;
   border: none;
-  border-bottom: 1px solid transparent;
+  border-bottom: 2px solid transparent;
   margin-bottom: -1px;
   background: transparent;
   color: var(--text-faint);
   font: inherit;
-  font-size: var(--fs-md);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .08em;
+  text-transform: uppercase;
   cursor: pointer;
 }
 .sq-tabs button:hover { color: var(--text-muted); }
-.sq-tabs button.active { color: var(--text); border-bottom-color: var(--text); }
-.sq-insp-body { display: flex; flex-direction: column; gap: 10px; }
+.sq-tabs button.active { color: var(--text); border-bottom-color: var(--gold); }
+.sq-tabs button:focus-visible { outline: 1px solid var(--gold); outline-offset: -2px; }
+.sq-insp-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 16px; }
 .sq-insp-title { display: flex; flex-direction: column; gap: 3px; }
 .sq-insp-desc { font-size: var(--fs-base); color: var(--text); }
 .sq-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -2547,17 +2358,16 @@ kbd {
   .sq-tl { max-height: none; }
   .sq-script, .sq-inspector { overflow: visible; }
   .sq-split-h { display: none; }
+  .sq-lower { margin-top: 8px; }
+  .sq .cfg-pane > .cfg-pane-head, .sq-tabs { position: static; }
 }
 @media (max-width: 1100px) {
   .sq-lower { grid-template-columns: 1fr; }
   .sq-split-v { display: none; }
-  .sq-script { border-right: none; padding-right: 0; border-bottom: 1px solid var(--border); }
-  .sq-inspector { padding-left: 0; }
 }
 @media (max-width: 860px) {
   .sq { grid-template-columns: 1fr; }
-  .sq-picker { position: static; max-height: 180px; border-right: none; border-bottom: 1px solid var(--border); padding-right: 0; }
-  .sq-main { padding-left: 0; }
+  .sq-picker { max-height: 180px; }
   .sq-tl { grid-template-columns: 132px minmax(0, 1fr); }
   .gut-chip { display: none; }
 }
@@ -2626,7 +2436,7 @@ body.shift-armed [data-needs-shift="true"]:not(:disabled) {
   outline: 2px solid var(--warn);
   outline-offset: 1px;
 }
-body.shift-armed .valve-btn[data-needs-shift="true"]:not(:disabled) { outline-offset: -1px; }
+body.shift-armed .ov-valve[data-needs-shift="true"]:not(:disabled) { outline-offset: -1px; }
 /* The list clips its rows, so the outline has to sit inside the row. */
 body.shift-armed .seq-btn[data-needs-shift="true"]:not(:disabled) { outline-offset: -2px; }
 body.shift-armed .toggle.lg[data-needs-shift="true"] {
@@ -2640,8 +2450,8 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 /* --------------------------------------------- data page: narrow screens */
 
 /* The lanes are replaced by one list, panel after panel, that scrolls.
-   Each card turns sideways: name, tag and reading stacked on the left, the
-   trace on the right at a fixed size, the range bar underneath. The reading
+   Each card turns sideways: name, reading and tag stacked on the left, the
+   trace on the right at a fixed size. The reading
    is the biggest thing on the card because on a phone it is the only thing
    anyone reads. Group headings stick as the list scrolls, so a card is
    never on screen without the panel it belongs to. Panel columns and
@@ -2681,22 +2491,19 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
     grid-template-columns: minmax(0, 1fr) 104px;
     grid-template-areas:
       "top   spark"
-      "sub   spark"
-      "value spark"
-      "bar   bar";
+      "sub   spark";
     column-gap: 12px;
     padding: 8px 10px 7px;
   }
-  .sensor-card .s-top { grid-area: top; }
+  .sensor-card .s-top { grid-area: top; flex-direction: column; align-items: flex-start; gap: 2px; }
   .sensor-card .s-sub { grid-area: sub; margin: 1px 0 2px; }
-  .sensor-card .s-value { grid-area: value; font-size: 26px; min-height: 30px; }
+  .sensor-card .s-value { font-size: 26px; }
   .sensor-card .s-units { font-size: var(--fs-base); }
   .sensor-card .s-rate { font-size: var(--fs-sm); }
   .sensor-card .s-name { font-size: 14px; white-space: normal; line-height: 1.2; }
   .sensor-card .s-id { font-size: var(--fs-sm); }
-  .sensor-card .s-ch { font-size: var(--fs-xs); }
-  /* One card to a row leaves room for the window extremes again. */
-  .sensor-card .s-stat { display: inline-flex; font-size: var(--fs-xs); }
+  /* No hover on a touchscreen: TARE stays visible. */
+  .sensor-card .tare-chip { opacity: 1; }
   .sensor-card .s-spark {
     grid-area: spark;
     width: 104px;
@@ -2705,7 +2512,6 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
     align-self: stretch;
     margin: 0;
   }
-  .sensor-card .s-bar { grid-area: bar; margin-top: 5px; height: 4px; }
   .sensor-card .tare-chip { font-size: var(--fs-xs); padding: 2px 7px; }
 
   /* The table keeps the columns that answer "what is it reading" and drops
@@ -2715,106 +2521,83 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   .data-table th, .data-table td { padding: 6px 7px; }
 }
 
-/* ============================================================ PT ALERTS ===
-   The out-of-bounds tray along the bottom of the page. Minor is yellow and
-   steady; major is red and flashes. It is centred over the page's content
-   (alerts.js keeps `left` and `max-width` in step with it) so it never lands
-   on the control sidebar, and only the rows themselves take the pointer. */
+/* ============================================================== ALERTS ====
+   The ALERTS card in the header (base.css places it next to STATE) counts
+   minor alerts on a --warn triangle and major ones on a --danger diamond.
+   Its popover, hung from the body below the header, lists one level's rows
+   with MUTE ALL / SHOW ALL in the footer. Rows are tinted, not flashing: the
+   major indicator on the card is what flashes. */
 
-.alert-tray {
-  position: fixed;
-  bottom: 14px;
-  transform: translateX(-50%);
+.alert-pop {
+  position: fixed;               /* top / left set by alerts.js under the indicator */
   width: 640px;
-  z-index: 90;
+  max-width: calc(100vw / var(--tab-zoom, 1) - 16px);
+  max-height: calc(60vh / var(--tab-zoom, 1));
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  pointer-events: none;
-  animation: link-alert-in .18s ease-out;
+  padding: 8px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  z-index: 60;
 }
-.alert-tray[hidden] { display: none; }
-.alert-tray > * { pointer-events: auto; }
-
-.alert-head {
+.alert-pop-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 6px 5px 12px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-strong);
-  background: var(--surface-2);
-  box-shadow: var(--shadow-lg);
-  font-family: var(--mono);
+  padding: 2px 4px 4px;
   font-size: var(--fs-xs);
   font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
 }
-.alert-tray[data-level="major"] .alert-head { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
-.alert-tray[data-level="minor"] .alert-head { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
-/* Muted or all dismissed: one quiet line that still counts what is active. */
-.alert-tray[data-mode="muted"] .alert-head,
-.alert-tray[data-mode="dismissed"] .alert-head {
-  color: var(--text-muted);
-  border-color: var(--border-strong);
-  font-weight: 500;
+.alert-pop[data-level="minor"] .alert-pop-head > :first-child { color: var(--warn); }
+.alert-pop[data-level="major"] .alert-pop-head > :first-child { color: var(--danger); }
+.alert-pop-count { font-variant-numeric: tabular-nums; color: var(--text); }
+.alert-pop-muted { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--text-muted); }
+.alert-pop-muted svg { width: 12px; height: 12px; }
+.alert-list { display: flex; flex-direction: column; gap: 4px; }
+.alert-empty { padding: 6px 4px 8px; font-size: var(--fs-md); color: var(--text-faint); }
+.alert-pop-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
-.alert-spacer { flex: 1; }
-.alert-btn {
-  font: inherit;
-  font-size: var(--fs-2xs);
-  letter-spacing: .1em;
-  padding: 3px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-}
-.alert-btn:hover { background: var(--surface-3); }
-.alert-btn.mute { border-color: currentColor; }
 
 .alert-row {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto 22px;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto 22px;
   align-items: center;
   gap: 10px;
-  padding: 7px 8px 7px 10px;
+  padding: 6px 6px 6px 10px;
   border-radius: var(--radius);
-  border: 1px solid currentColor;
-  box-shadow: var(--shadow-lg);
+  border: 1px solid color-mix(in srgb, currentColor 45%, var(--border));
   font-size: var(--fs-md);
   white-space: nowrap;
 }
 .alert-row.minor {
   color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 16%, var(--surface));
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
 }
 .alert-row.major {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 20%, var(--surface));
-  animation: alert-flash 0.9s steps(1, end) infinite;
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
 }
-/* A hard on/off flash rather than a fade: a fade reads as "loading". */
-@keyframes alert-flash {
-  0%   { background: color-mix(in srgb, var(--danger) 55%, var(--surface)); color: #fff; }
-  50%  { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); }
-}
-.alert-row[data-stale="true"] { opacity: .6; animation: none; }
-.alert-sev {
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  font-weight: 700;
-  letter-spacing: .12em;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid currentColor;
-}
-.alert-tag { font-family: var(--mono); font-weight: 700; letter-spacing: .04em; }
-.alert-name { overflow: hidden; text-overflow: ellipsis; opacity: .85; }
-.alert-val { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; }
+.alert-row[data-stale="true"] { opacity: .6; }
+/* Dismissed on this station: still active, still counted, set back. */
+.alert-row[data-dismissed="true"] { opacity: .45; background: var(--surface-2); }
+.alert-tag { font-weight: 700; letter-spacing: .04em; }
+.alert-name { overflow: hidden; text-overflow: ellipsis; color: var(--text); opacity: .85; }
+.alert-val { font-weight: 700; font-variant-numeric: tabular-nums; }
 .alert-bound, .alert-age {
-  font-family: var(--mono);
   font-size: var(--fs-xs);
   opacity: .85;
   font-variant-numeric: tabular-nums;
@@ -2830,24 +2613,61 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   font-size: 12px;
 }
 .alert-x:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
-.alert-more {
-  align-self: center;
-  padding: 3px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--text-muted);
-}
 @media (max-width: 720px) {
-  .alert-row { grid-template-columns: auto auto minmax(0, 1fr) auto 22px; }
+  .alert-row { grid-template-columns: auto auto auto 22px; }
   .alert-bound, .alert-name { display: none; }
+}
+
+/* The WARNINGS terminal: the P&ID sidebar's event-log slot, listing every
+   active alert (alerts.js warningsSection). Same rows as the popover, folded
+   onto three lines to fit the 280px column, with the card's triangle /
+   diamond in front. The list scrolls; the footer stays put under it. */
+.warn-section .section-title { justify-content: flex-start; }
+.warn-note { display: inline-flex; align-items: center; gap: 3px; color: var(--text-muted); }
+.warn-note svg { width: 11px; height: 11px; }
+.warn-counts { display: inline-flex; gap: 8px; margin-left: auto; }
+.warn-count { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.warn-count svg { width: 10px; height: 10px; fill: currentColor; }
+.warn-count[data-n="0"] svg { opacity: .45; }
+.warn-count.minor:not([data-n="0"]) { color: var(--warn); }
+.warn-count.major:not([data-n="0"]) { color: var(--danger); }
+.warn-list { display: flex; flex-direction: column; gap: 4px; padding: 4px; }
+.warn-list > * { flex: none; }
+.warn-list .alert-empty { padding: 4px; font-size: var(--fs-sm); }
+.warn-list .alert-row {
+  grid-template-columns: 10px minmax(0, 1fr) auto 22px;
+  grid-template-areas: "shape tag val x" ". name name name" ". bound age age";
+  gap: 1px 8px;
+  padding: 5px 4px 5px 8px;
+  font-size: var(--fs-sm);
+}
+.warn-list .alert-shape { grid-area: shape; display: grid; }
+.warn-list .alert-shape svg { width: 10px; height: 10px; fill: currentColor; }
+.warn-list .alert-tag { grid-area: tag; overflow: hidden; text-overflow: ellipsis; }
+.warn-list .alert-val { grid-area: val; text-align: right; }
+.warn-list .alert-row > :last-child { grid-area: x; }
+.warn-list .alert-name { grid-area: name; }
+.warn-list .alert-bound { grid-area: bound; overflow: hidden; text-overflow: ellipsis; }
+.warn-list .alert-age { grid-area: age; text-align: right; }
+.warn-foot:empty { display: none; }
+.warn-foot .alert-pop-foot { margin-top: 8px; padding-top: 0; border-top: none; }
+
+/* Read by a screen reader, not drawn. */
+.visually-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------- alerts config tab --- */
 
-.alert-table-wrap { margin-top: 26px; overflow-x: auto; }
+/* The PT table and the valve rules are each a canvas pane (.cfg-pane.canvas). */
+.alert-pane, .valve-alerts { margin-top: 16px; }
+.alert-table-wrap { overflow-x: auto; }
+.alert-table tr > :first-child { padding-left: 12px; }
+.alert-table tbody tr:last-child > td { border-bottom: none; }
 .alert-table { border-collapse: collapse; width: 100%; font-size: var(--fs-md); }
 .alert-table th {
   text-align: left;
@@ -2867,7 +2687,6 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .alert-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .alert-table td.num { text-align: right; }
 .alert-table td.faint { color: var(--text-faint); font-family: var(--mono); font-size: var(--fs-xs); white-space: nowrap; }
-.alert-table tr > td:first-child { box-shadow: inset 2px 0 0 var(--group-color); }
 .alert-pt { white-space: nowrap; }
 .alert-pt-tag { font-family: var(--mono); font-weight: 600; }
 .alert-board {
@@ -2893,9 +2712,7 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .alert-row-msg[data-kind="hint"] { color: var(--text-faint); }
 
 /* Custom valve alert rules, under the PT table. */
-.valve-alerts { margin-top: 34px; }
-.valve-alerts h3 { margin: 0 0 4px; }
-.valve-alerts .alert-table-wrap { margin-top: 8px; }
+.valve-alerts > .settings-intro, .alert-pane > .settings-intro { margin: 10px 12px 6px; }
 .valve-alert-table td { white-space: nowrap; }
 .valve-alert-table select { min-width: 120px; max-width: 260px; }
 .valve-alert-table select[aria-label="Valve"] { min-width: 200px; }
@@ -2908,6 +2725,11 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .valve-alert-del:hover { color: var(--danger); }
 
 /* ================================================================ TIMERS === */
+/* Station timers and leak checks (timers.js). A floating dock on every page
+   but the Overview, where the same cards sit docked in its Timers section.
+   Cards read like the alert rows: a --surface-2 plate on a --border-strong
+   hairline, state as a tint (expired takes the minor alert's warn tint). Only
+   the floating dock gets a shadow; in-page cards never do. */
 
 .timer-dock {
   position: fixed;
@@ -2915,37 +2737,42 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   width: 250px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .timer-dock[hidden] { display: none; }
+/* The grip is a header plate with an eyebrow on it. */
 .timer-dock-grip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 3px 4px 3px 10px;
+  padding: 2px 3px 2px 10px;
   border-radius: var(--radius);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  letter-spacing: .12em;
-  color: var(--text-faint);
+  background: var(--hdr-plate);
+  border: 1px solid var(--hdr-line);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
   cursor: grab;
   user-select: none;
   touch-action: none;
 }
 .timer-dock-grip:active { cursor: grabbing; }
 .timer-card {
-  padding: 8px 10px 9px;
+  padding: 5px 4px 7px 10px;
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border-strong);
-  border-left: 2px solid var(--accent);
-  box-shadow: var(--shadow-lg);
 }
-.timer-card[data-state="paused"] { border-left-color: var(--idle); }
-.timer-card[data-state="expired"] { border-left-color: var(--warn); }
-.tc-head { display: flex; align-items: center; gap: 4px; }
+.timer-dock .timer-card { box-shadow: var(--shadow-lg); }
+.timer-card[data-state="expired"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+}
+.tc-head { display: flex; align-items: center; gap: 2px; }
 .tc-name {
   flex: 1;
   min-width: 0;
@@ -2953,9 +2780,9 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-md);
-  font-weight: 500;
+  font-weight: 600;
 }
-.tc-mode { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-faint); margin-right: 2px; }
+.tc-mode { font-size: var(--fs-sm); font-stretch: 87.5%; color: var(--text-faint); margin-right: 4px; }
 .timer-icon-btn {
   width: 22px; height: 22px;
   display: grid; place-items: center;
@@ -2969,28 +2796,25 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 }
 .timer-icon-btn:hover { background: var(--surface-3); color: var(--text); border-color: var(--border); }
 .tc-face {
-  margin-top: 2px;
-  font-family: var(--mono);
-  font-size: 26px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-size: 24px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
 .timer-card[data-state="paused"] .tc-face { color: var(--text-faint); }
-.timer-card[data-state="expired"] .tc-face { color: var(--warn); animation: pulse 1s ease-in-out infinite; }
+.timer-card[data-state="expired"] .tc-face { color: var(--warn); }
 .tc-pt {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin: 4px 6px 0 0;
+  padding-top: 4px;
   border-top: 1px solid var(--border);
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
   font-variant-numeric: tabular-nums;
 }
 .tc-pt-line { display: flex; gap: 8px; justify-content: space-between; }
-.tc-pt-tag { font-weight: 600; color: var(--text); }
+.tc-pt-tag { font-weight: 700; letter-spacing: .04em; color: var(--text); }
 .tc-pt-vals { color: var(--text-muted); }
-.tc-pt-delta { margin-top: 3px; font-size: var(--fs-sm); font-weight: 600; }
+.tc-pt-delta { margin-top: 2px; font-weight: 600; }
 .tc-pt-delta[data-dir="down"] { color: var(--warn); }
 .tc-pt-delta[data-dir="up"] { color: var(--info); }
 .tc-pt-delta[data-dir="flat"] { color: var(--ok); }
@@ -3007,11 +2831,10 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   position: fixed;
   z-index: 81;
   width: 320px;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw / var(--tab-zoom, 1) - 16px);
   border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-left: 2px solid var(--accent);
   box-shadow: var(--shadow-lg);
 }
 .press-win[hidden] { display: none; }
@@ -3049,107 +2872,33 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 }
 .press-caret:hover:not(:disabled) { background: var(--surface-3); color: var(--text); border-color: var(--border); }
 .press-caret:disabled { opacity: .3; cursor: default; }
-.press-body { padding: 8px 10px 10px; }
-.press-reading { display: flex; align-items: baseline; gap: 8px; }
-.press-reading-label { font-family: var(--mono); font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); }
-.press-reading-value {
-  font-family: var(--mono);
-  font-size: 28px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-  margin-left: auto;
-}
-.press-unit { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-faint); }
-.press-delta {
-  margin-top: 2px;
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
+/* The body is a bang-bang card (chrome.js controllerCard): readout, grid,
+   status + primary action, overrides. The grip above is its frame. */
+.press-win .bb-card { border-top: none; padding: 8px 10px 10px; }
 .press-delta[data-dir="up"] { color: var(--info); }
 .press-delta[data-dir="down"] { color: var(--warn); }
-.press-delta[data-dir="flat"] { color: var(--text-faint); }
-.press-boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
-.press-box {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  min-width: 0;
-}
-.press-box-label { font-size: var(--fs-2xs); color: var(--text-muted); line-height: 1.2; }
-.press-box-input { display: flex; align-items: baseline; gap: 3px; }
-.press-box-input input { width: 100%; min-width: 0; text-align: right; }
-.press-box-sub {
-  min-height: 1.2em;
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-.press-status {
-  margin-top: 8px;
-  font-size: var(--fs-sm);
-  color: var(--text-muted);
-}
-.press-status[data-kind="active"] { color: var(--info); font-weight: 600; animation: pulse 1s ease-in-out infinite; }
+.press-unit { font-size: var(--fs-xs); color: var(--text-faint); }
+/* Status shares the row with the primary button, as PUSH CONFIG's does. */
+.press-win .bb-config-status { flex: 1; min-width: 0; }
+.press-win .bb-card .btn { text-transform: uppercase; }
+.press-status[data-kind="active"] { color: var(--info); font-weight: 600; }
 .press-status[data-kind="wait"] { color: var(--text); }
 .press-status[data-kind="blocked"] { color: var(--warn); }
 .press-status[data-kind="ready"] { color: var(--ok); }
 .press-status[data-kind="holding"] { color: var(--info); font-weight: 600; }
 .press-status[data-kind="override"] { color: var(--warn); font-weight: 600; }
 .btn.override { background: var(--warn-bg, var(--surface-3)); border-color: var(--warn); color: var(--warn); }
-.press-actions { display: flex; gap: 6px; margin-top: 8px; }
-.press-actions .btn { flex: 1; }
 
-.gox-chip {
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  font-weight: 600;
-}
-.gox-chip[data-on="true"] { color: var(--ok); border-color: var(--ok); background: var(--ok-bg); }
-.gox-win[data-on="true"] { border-left-color: var(--ok); }
-.gox-band {
-  position: relative;
-  height: 8px;
-  margin: 8px 0 4px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--info) 35%, transparent), color-mix(in srgb, var(--warn) 35%, transparent));
-}
-.gox-band-zone {
-  position: absolute; top: 0; bottom: 0;
-  background: var(--surface-3);
-  border-left: 1px solid var(--text-faint);
-  border-right: 1px solid var(--text-faint);
-}
-.gox-band-mark {
-  position: absolute; top: -3px;
-  width: 3px; height: 14px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--text);
-}
+/* GOX: the deadband on the track, the needle in the colour of the side it is past. */
+.gox-band-zone { border-left: 1px solid var(--text-faint); border-right: 1px solid var(--text-faint); }
 .gox-band-mark[data-side="open"] { background: var(--warn); }
 .gox-band-mark[data-side="close"] { background: var(--info); }
-.gox-valve {
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
+.gox-valve { font-weight: 600; color: var(--text-muted); }
 .gox-valve[data-state="open"] { color: var(--warn); }
-.gox-win .press-boxes { grid-template-columns: repeat(2, 1fr); }
+.gox-win .bb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .gox-hint { margin: -4px 0 12px; }
 
-.press-modal { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; }
+.press-modal { width: min(460px, calc(100vw / var(--tab-zoom, 1) - 32px)); max-height: calc(100vh / var(--tab-zoom, 1) - 48px); overflow-y: auto; }
 .press-modal .press-field { margin-bottom: 12px; }
 .press-field-pair { display: flex; gap: 16px; }
 .press-targets { display: flex; flex-direction: column; gap: 4px; }
@@ -3169,7 +2918,6 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   border-radius: var(--radius);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-left: 2px solid var(--idle);
   box-shadow: var(--shadow-lg);
   pointer-events: none;
   font-size: var(--fs-md);
@@ -3177,8 +2925,6 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 }
 @keyframes vt-in { from { opacity: 0; transform: translateY(2px); } }
 .valve-tip[hidden] { display: none; }
-.valve-tip[data-state="open"] { border-left-color: var(--ok); }
-.valve-tip[data-state="bb"] { border-left-color: var(--warn); }
 .vt-name { display: flex; gap: 8px; align-items: baseline; color: var(--text-muted); font-size: var(--fs-sm); }
 .vt-tag { font-family: var(--mono); font-weight: 600; color: var(--text); }
 .vt-head { margin-top: 3px; font-family: var(--mono); font-size: var(--fs-base); font-variant-numeric: tabular-nums; }
@@ -3214,23 +2960,8 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .st-valve[data-state="open"] b { color: var(--ok); }
 .st-valve[data-state="closed"] b { color: var(--danger); }
 
-/* ------------------------------------------ bang-bang valves on the grid --- */
-
-/* Owned by a live bang-bang loop: yellow for as long as it is, with no claim
-   about open or closed. Full strength, not dimmed like a locked valve -- this
-   is the most important state on the card, not an unavailable one. */
-.valve-btn[data-bb="true"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
-.valve-btn[data-bb="true"]:disabled { opacity: 1; cursor: not-allowed; }
-.valve-btn[data-bb="true"] .v-state {
-  background: var(--warn-bg);
-  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
-  color: var(--warn);
-  font-weight: 600;
-}
-.valve-btn[data-bb="true"] .v-state .led { box-shadow: 0 0 6px currentColor; }
-/* On a live loop's side (indicateValves): yellow card, real state still shown. */
-.valve-btn[data-bb-side="true"] { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
 .vt-bbside { color: var(--warn); }
+.vt-fault { color: var(--danger); font-weight: 600; }
 
 /* ------------------------------------------------- channel editor ------ */
 
@@ -3246,12 +2977,15 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   display: inline-flex; align-items: center; gap: 6px;
   font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-faint);
 }
-.ch-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+/* Board (a canvas pane) | inspector (an inspector pane). Each group column on
+   the board is a list surface with its own band; its colour lives only in the
+   swatch that edits it. */
+.ch-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 8px; align-items: start; }
 
 .ch-board {
-  display: flex; gap: 10px; align-items: flex-start;
+  display: flex; gap: 8px; align-items: flex-start;
   overflow-x: auto;
-  padding-bottom: 8px;
+  padding: 10px;
   min-height: 240px;
 }
 .ch-col {
@@ -3259,14 +2993,16 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
   display: flex; flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-top: 2px solid var(--group-color);
   border-radius: var(--radius);
 }
 .ch-col.dragging { opacity: .4; }
 .ch-col-head {
   display: flex; align-items: center; gap: 6px;
-  padding: 6px 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  background: var(--surface-3);
   border-bottom: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
   cursor: grab;
 }
 .ch-grip { color: var(--text-faint); font-size: 11px; letter-spacing: -2px; user-select: none; }
@@ -3294,14 +3030,13 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .ch-card {
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-left: 2px solid var(--group-color);
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--surface-2);
   cursor: grab;
   user-select: none;
 }
 .ch-card:hover { border-color: var(--border-strong); }
-.ch-card.selected { border-color: var(--text-muted); background: var(--surface-3); }
+.ch-card.selected { border-color: var(--border-strong); background: var(--surface-3); box-shadow: inset 2px 0 0 var(--gold); }
 .ch-card.dragging { opacity: .35; }
 .ch-card-name { font-size: var(--fs-md); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch-card-sub { display: flex; gap: 8px; justify-content: space-between; margin-top: 2px; font-family: var(--mono); font-size: var(--fs-xs); }
@@ -3323,20 +3058,14 @@ body.shift-armed .pid-valve[data-needs-shift="true"] { outline: none; }
 .ch-add:hover, .ch-add-group:hover { color: var(--text); border-color: var(--text-muted); }
 .ch-add svg, .ch-add-group svg { width: 12px; height: 12px; }
 
-.ch-inspector {
-  position: sticky; top: calc(var(--cfg-sticky-h, 0px) + 8px);
-  padding: 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-.ch-inspector.empty p { margin: 0; font-size: var(--fs-md); color: var(--text-faint); }
-.ch-insp-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.ch-inspector { position: sticky; top: calc(var(--cfg-sticky-h, 0px) + 8px); }
+.ch-inspector > .ch-fields { padding: 10px 12px 14px; }
+.ch-inspector.empty p { margin: 10px 12px 12px; font-size: var(--fs-md); color: var(--text-faint); }
 .ch-insp-id { font-family: var(--mono); font-weight: 600; color: var(--text); }
 .ch-insp-name { color: var(--text-muted); font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-fields { display: flex; flex-direction: column; gap: 9px; }
 .ch-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.ch-field-label { font-size: var(--fs-xs); color: var(--text-faint); letter-spacing: .04em; text-transform: uppercase; }
+.ch-field-label { font-size: var(--fs-xs); font-weight: 600; font-stretch: 75%; color: var(--text-faint); letter-spacing: .08em; text-transform: uppercase; }
 .ch-field-hint { font-size: var(--fs-xs); color: var(--text-faint); line-height: 1.4; }
 .ch-field input, .ch-field select { width: 100%; min-width: 0; }
 .ch-field input.mono { font-family: var(--mono); }
@@ -3373,3 +3102,584 @@ body.ch-dragging, body.ch-dragging * { cursor: grabbing !important; user-select:
   .ch-mod { grid-template-columns: 1fr auto; }
   .ch-mod-chans, .ch-mod-wired { grid-column: 1 / -1; }
 }
+
+/* ------------------------------------------------ Scripts page -------- */
+
+/* StandScript has its own page (page-scripts.js): it fills the window, and its
+   three columns scroll apart. */
+.content.scripts-page { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.content.scripts-page > .page-head { margin-bottom: 8px; }
+.sc-host { flex: 1; min-height: 0; }
+
+.sc-keys { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: var(--fs-xs); color: var(--text-faint); }
+.sc-key { display: inline-flex; align-items: center; gap: 5px; }
+.sc-key kbd { margin: 0; }
+.sc-key-note { font-family: var(--mono); }
+.sc-unavailable { max-width: 560px; padding: 32px 4px; color: var(--text-muted); }
+.sc-unavailable h2 { margin: 0 0 8px; font-size: var(--fs-lg); font-weight: 500; color: var(--text); }
+.sc-unavailable p { margin: 0; line-height: 1.5; font-size: var(--fs-md); }
+
+/* Files (a list pane) | the editor (a canvas pane: toolbar band, code,
+   diagnostics) | the online view (an inspector pane). .cfg-pane, as on Config. */
+.sc {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr) 328px;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 10px;
+}
+.sc .hidden { display: none; }
+.sc-files, .sc-live { overflow-y: auto; }
+.sc-main { overflow: hidden; }
+.sc-live-body { padding: 10px 12px; }
+
+.sc-files .sc-list { list-style: none; margin: 0; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
+.sc-file {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px;
+  border: none; border-radius: var(--radius); background: transparent; color: var(--text-muted);
+  font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer;
+}
+.sc-file:hover { background: var(--surface-2); color: var(--text); }
+.sc-file.active { background: var(--surface-3); color: var(--text); box-shadow: inset 2px 0 0 var(--gold); }
+.sc-file:focus-visible { outline: 1px solid var(--gold); outline-offset: -1px; }
+.sc-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-sm); }
+/* The checker's verdict and unsaved edits are words, not lights. */
+.sc-sev, .sc-dirty {
+  flex: none;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.sc-sev[data-sev="warning"] { color: var(--warn); }
+.sc-sev[data-sev="error"] { color: var(--danger); }
+.sc-dirty { color: var(--warn); }
+.sc-dir { padding: 6px 12px 10px; font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-faint); word-break: break-all; }
+.sc-empty { color: var(--text-faint); font-size: var(--fs-sm); padding: 4px 8px; }
+
+.sc-toolbar { gap: 8px; flex-wrap: wrap; padding: 3px 6px 3px 10px; }
+.sc-toolbar .sc-name { font-family: var(--mono); font-size: var(--fs-md); color: var(--text); }
+.sc-grow { flex: 1; }
+.sc-status { font-size: var(--fs-sm); color: var(--text-faint); }
+.sc-status[data-kind="ok"] { color: var(--ok); }
+.sc-status[data-kind="warn"] { color: var(--warn); }
+.sc-status[data-kind="error"] { color: var(--danger); }
+.sc-note { flex: none; margin: 8px 10px 0; font-size: var(--fs-sm); color: var(--warn); background: var(--warn-bg); border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); border-radius: var(--radius); padding: 5px 8px; }
+
+/* The editor is a transparent textarea over a coloured copy of its own text,
+   so the two share every font and line metric. Line height is fixed (20px):
+   the gutter, the cell bars, the marks and the running-line bar all count in it,
+   and script-editor.js reads it back from the textarea. */
+.sc-ed {
+  position: relative; display: flex; flex: 1; min-height: 160px; overflow: hidden;
+  background: var(--surface-2);
+  --sc-gap: var(--surface-2);
+}
+.sc-gutter, .sc-ta, .sc-hl-inner, .sc-measure {
+  font-family: var(--code); font-size: 12px; line-height: 20px; tab-size: 4; margin: 0;
+}
+.sc-gutter { flex: none; position: relative; overflow: hidden; color: var(--text-faint); user-select: none; }
+.sc-gutter-inner { will-change: transform; padding-bottom: 80px; }
+.sc-gn { position: relative; display: flex; align-items: center; justify-content: flex-end; height: 20px; padding-right: 8px; }
+.sc-gno { min-width: 2ch; text-align: right; }
+.sc-code { position: relative; flex: 1; min-width: 0; background: var(--bg); border-left: 1px solid var(--border); }
+.sc-hl { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.sc-hl-inner { position: relative; will-change: transform; white-space: pre; color: var(--text-muted); width: max-content; min-width: 100%; }
+.sc-line { position: relative; height: 20px; padding: 0 10px; white-space: pre; }
+.sc-ta {
+  position: absolute; inset: 0; width: 100%; height: 100%; resize: none; border: 0; outline: 0; margin: 0;
+  /* Room under the last line, so a new line typed at the bottom has context below it, not the edge. */
+  padding: 0 10px 80px; background: transparent; color: transparent; -webkit-text-fill-color: transparent;
+  caret-color: var(--text); white-space: pre; overflow: auto;
+}
+.sc-ta::selection { background: color-mix(in srgb, var(--info) 30%, transparent); }
+.sc-ta:focus-visible { outline: none; }
+.sc-measure { position: absolute; left: 0; top: 0; visibility: hidden; white-space: pre; pointer-events: none; }
+.sc-mark { position: absolute; left: 0; right: 0; height: 20px; pointer-events: none; z-index: 1; }
+.sc-mark[data-sev="error"] { background: var(--danger-bg); box-shadow: inset 2px 0 0 var(--danger); }
+.sc-mark[data-sev="warning"] { background: var(--warn-bg); box-shadow: inset 2px 0 0 var(--warn); }
+.sc-mark.live { display: none; background: var(--info-bg); box-shadow: inset 2px 0 0 var(--info); }
+.tk-c { color: var(--text-faint); }
+.tk-s { color: var(--info); }
+.tk-n { color: var(--text); }
+.tk-k { color: var(--text); font-weight: 600; }
+.tk-d { color: var(--text-muted); font-style: italic; }
+
+/* Notebook cells (`# %%`). The `# %%` line is its own header bar, painted behind the
+   line, so no row changes height. A 2px strip of the editor's own colour at the top
+   of a cell and at the bottom of the one above is the gap between them. Plain files
+   (no markers) have none of this. */
+.sc-ed.cells .sc-code { background: var(--sc-gap); }
+.sc-ed.cells .sc-line.cell { background: var(--surface); }
+.sc-ed.cells .sc-line.cell.alt { background: color-mix(in srgb, var(--surface) 70%, var(--surface-2)); }
+.sc-ed.cells .sc-line.cell-top::before,
+.sc-ed.cells .sc-line.cell-end::after,
+.sc-ed.cells .sc-gn.cell-top::before,
+.sc-ed.cells .sc-gn.cell-end::after {
+  content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--sc-gap); pointer-events: none; z-index: 1;
+}
+.sc-ed.cells .sc-line.cell-top::before, .sc-ed.cells .sc-gn.cell-top::before { top: 0; }
+.sc-ed.cells .sc-line.cell-end::after, .sc-ed.cells .sc-gn.cell-end::after { bottom: 0; }
+.sc-ed.cells .sc-line.cell-head { background: var(--surface-3); }
+.sc-ed.cells .sc-gn.cell-head { background: var(--surface-3); }
+.tk-cm { color: var(--text-faint); }
+.tk-ct { color: var(--text); font-weight: 600; }
+.sc-cell-ghost, .sc-folded { color: var(--text-faint); font-style: italic; font-weight: 400; }
+.sc-folded { margin-left: 16px; font-style: normal; font-size: var(--fs-sm); }
+.sc-fold {
+  position: absolute; left: 4px; top: 4px; width: 14px; height: 14px; padding: 0; display: grid; place-items: center;
+  border: none; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; pointer-events: auto; z-index: 2;
+}
+.sc-fold:hover { background: var(--surface-2); color: var(--text); }
+
+/* Completion popup: fixed, so the editor's overflow never clips it. */
+.sc-pop {
+  position: fixed; z-index: 1200; min-width: 280px; max-width: min(560px, calc(92vw / var(--tab-zoom, 1))); overflow: hidden;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+.sc-pop-list { max-height: 240px; overflow-y: auto; padding: 3px; }
+.sc-pop-item { display: flex; align-items: baseline; gap: 8px; padding: 2px 6px; border-radius: var(--radius-sm); cursor: pointer; font-size: var(--fs-md); white-space: nowrap; }
+.sc-pop-item:hover { background: var(--surface-2); }
+.sc-pop-item.sel { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--accent); }
+.sc-pop-kind { flex: none; width: 14px; text-align: center; font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-faint); }
+.sc-pop-label { font-family: var(--mono); color: var(--text); }
+.sc-pop-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); font-size: var(--fs-sm); }
+
+/* Diagnostics: the canvas's foot, a sub-region with a band of its own. */
+.sc-diags { flex: none; max-height: 30%; overflow-y: auto; border-top: 1px solid var(--border-strong); padding-bottom: 6px; }
+.sc-diags > .sc-diag-head { position: sticky; top: 0; z-index: 1; border-radius: 0; margin-bottom: 4px; }
+.sc-diags > .sc-diag, .sc-diags > .sc-diag-ok { padding-left: 10px; padding-right: 10px; border-radius: 0; }
+.sc-diag-count, .sc-via { font-size: var(--fs-sm); color: var(--text-faint); }
+.sc-via { margin-left: auto; }
+.sc-diag, .sc-fault {
+  display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 3px 6px; border: none; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+}
+.sc-diag:hover:not(:disabled), .sc-fault:hover { background: var(--surface-2); }
+.sc-diag:disabled { cursor: default; }
+.sc-diag.error { box-shadow: inset 2px 0 0 var(--danger); }
+.sc-diag.warning { box-shadow: inset 2px 0 0 var(--warn); }
+.sc-fault { box-shadow: inset 2px 0 0 var(--danger); }
+.sc-diag-loc { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
+.sc-diag-msg { min-width: 0; overflow-wrap: anywhere; }
+.sc-diag-ok { color: var(--ok); font-size: var(--fs-sm); padding: 2px 6px; }
+
+/* Online column */
+.sc-sync {
+  font-size: var(--fs-sm); padding: 6px 8px; margin-bottom: 12px; border-radius: var(--radius);
+  border: 1px solid var(--border); color: var(--text-muted); overflow-wrap: anywhere;
+}
+.sc-sync[data-kind="ok"] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
+.sc-sync[data-kind="warn"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--warn-bg); }
+.sc-sync[data-kind="error"] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: var(--danger-bg); }
+.sc-sec { margin-bottom: 14px; }
+.sc-sec-head { padding: 0 2px 4px; }
+.sc-kv { display: flex; justify-content: space-between; gap: 10px; padding: 2px 2px; font-size: var(--fs-sm); }
+.sc-kv .k { font-family: var(--mono); color: var(--text-muted); min-width: 0; overflow-wrap: anywhere; }
+.sc-kv .v { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
+.sc-link { border: none; background: none; padding: 0; font: inherit; font-family: var(--mono); font-size: var(--fs-sm); color: var(--text); text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; min-width: 0; overflow-wrap: anywhere; }
+.sc-link:hover { text-decoration-color: var(--text); }
+.sc-faint { color: var(--text-faint); font-size: var(--fs-sm); }
+.sc-wait { font-family: var(--mono); font-size: var(--fs-sm); color: var(--info); padding: 2px; overflow-wrap: anywhere; }
+.sc-guard { font-size: var(--fs-sm); color: var(--ok); padding: 1px 2px; }
+.sc-guard[data-ok="false"] { color: var(--danger); font-weight: 600; }
+.sc-rule { display: flex; align-items: center; gap: 8px; padding: 2px 2px; }
+.sc-rule .sc-link { flex: 1; }
+/* Scoped: the sequence editor's script sheet has its own .sc-state chip. */
+.sc-rule .sc-state { font-family: var(--mono); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint); }
+.sc-rule .sc-state[data-kind="warn"] { color: var(--warn); }
+.sc-rule .sc-state[data-kind="error"] { color: var(--danger); font-weight: 600; }
+.sc-param-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 2px; }
+.sc-param-name { font-family: var(--mono); font-size: var(--fs-sm); color: var(--text-muted); min-width: 0; overflow-wrap: anywhere; }
+.sc-param-edit { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.sc-param { width: 84px; text-align: right; }
+.sc-param.invalid { border-color: var(--danger); background: var(--danger-bg); }
+.sc-range { font-family: var(--mono); font-size: var(--fs-2xs); }
+
+@media (max-width: 1200px) {
+  .sc { grid-template-columns: 180px minmax(0, 1fr); }
+  .sc-live { grid-column: 1 / -1; }
+}
+@media (max-width: 900px), (max-height: 620px) {
+  .content.scripts-page { display: block; overflow: auto; }
+  .sc { display: flex; flex-direction: column; height: auto; }
+  .sc-host { height: auto; }
+  .sc-ed { height: 360px; flex: none; }
+}
+
+/* COPV Press Tool, script layout (copv-press-script.js) */
+.press-win .bb-grid.press-grid-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.press-note { margin-top: 8px; font-size: var(--fs-2xs); color: var(--text-faint); line-height: 1.3; }
+
+/* The hold point's PROCEED in the sidebar's running-sequence block. */
+.seq-running #sr-proceed { margin-bottom: 6px; }
+
+/* --- cRIO channel editor (crio-channel-editor.js) --- */
+.ch-editor.crio .crio-panel { display: flex; flex-direction: column; gap: 10px; }
+.crio-problems { border: 1px solid var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); border-radius: var(--radius); padding: 8px 12px; font-size: var(--fs-sm); }
+.crio-problems ul { margin: 4px 0 0; padding-left: 18px; }
+/* Each table is a canvas pane (STYLE_GUIDE §5 Config): its column heads are the band. */
+.crio-table { display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); }
+.crio-table:focus-within { border-color: var(--gold); }
+.crio-head, .crio-row { display: grid; align-items: start; gap: 10px; padding: 8px 12px; }
+.crio-head {
+  align-items: center; min-height: 32px; padding-top: 0; padding-bottom: 0;
+  background: var(--surface-3); border-bottom: 1px solid var(--border); border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  font-size: var(--fs-xs); font-weight: 600; font-stretch: 75%; color: var(--text-muted); letter-spacing: .08em; text-transform: uppercase;
+}
+.crio-row + .crio-row { border-top: 1px solid var(--border); }
+.crio-table.sensors .crio-head, .crio-table.sensors .crio-row { grid-template-columns: minmax(130px, .9fr) minmax(170px, 1.3fr) 150px minmax(240px, 2.6fr) 96px; }
+.crio-table.valves .crio-head, .crio-table.valves .crio-row { grid-template-columns: minmax(150px, 1.2fr) 180px 180px 110px 150px; }
+.crio-table.modules .crio-head, .crio-table.modules .crio-row { grid-template-columns: minmax(150px, 1fr) 190px minmax(200px, 1.2fr) minmax(220px, 2fr); }
+.crio-id { display: flex; flex-direction: column; min-width: 0; }
+.crio-id small { color: var(--text-faint); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crio-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.crio-meta .ch-field { width: 120px; }
+.crio-faint { color: var(--text-faint); font-size: var(--fs-sm); }
+.crio-row select, .crio-row input { width: 100%; min-width: 0; }
+.crio-row select.unassigned { color: var(--warn); border-color: var(--warn); }
+.crio-status { font-size: var(--fs-xs); font-weight: 600; font-stretch: 75%; letter-spacing: .08em; text-transform: uppercase; padding: 2px 6px; border-radius: var(--radius-sm); justify-self: start; white-space: nowrap; }
+.crio-status.ok { color: var(--ok); background: var(--ok-bg); }
+.crio-status.unassigned { color: var(--warn); background: var(--warn-bg); }
+/* The ARM and dead-man lines: a small form, so an inspector surface. */
+.crio-special {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 340px)); gap: 12px;
+  padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.crio-special:focus-within { border-color: var(--gold); }
+@media (max-width: 900px) {
+  .crio-table .crio-head { display: none; }
+  .crio-table .crio-row { grid-template-columns: 1fr !important; }
+  .crio-special { grid-template-columns: 1fr; }
+}
+
+/* ================================================================ OVERVIEW */
+
+/* Five columns, no cards, nothing scrolls: OP rail (ABORT at its foot) |
+   valves + sensors | timers, event log, notifications, PANDA tap |
+   bang-bang | sequences + system.
+   Laid out at 1920 x 1032 and zoomed as one to the window (page-grid.js,
+   fitPage), so the layout never reflows and never needs a scrollbar. */
+.content.overview {
+  padding: 0;
+  overflow: hidden;
+}
+.ov-fit {
+  display: flex;
+  overflow: hidden;
+}
+.ov-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+}
+.ov-tables { flex: 0 0 900px; padding: 12px 16px 12px; border-left: none; }
+.ov-logs { flex: 1 1 320px; background: var(--surface); }
+.ov-bb { flex: 0 0 300px; background: var(--surface); }
+.ov-seq { flex: 0 0 272px; background: var(--surface); }
+.ov-col > .sidebar-section:last-child { border-bottom: none; }
+/* The event log takes what the column has left, between the timers above
+   and the notifications and tap below. */
+.ov-logs > .sidebar-section.grow { flex: 1 1 0; min-height: 120px; }
+.ov-bb > .sidebar-section { padding: 12px 14px; }
+/* The column has the height, so the cards take it: a bigger hero, bigger
+   boxes and buttons, more air. Overview only; the sidebar keeps its size. */
+.ov-bb .bb-card { padding: 12px 0 14px; }
+.ov-bb .bb-card:first-child { padding-top: 2px; }
+.ov-bb .bb-name { font-size: 17px; }
+.ov-bb .bb-sub { font-size: var(--fs-md); }
+.ov-bb .bb-readout { margin: 10px 0 3px; }
+.ov-bb .bb-readout .now { font-size: 42px; }
+.ov-bb .bb-readout .tgt { font-size: var(--fs-base); }
+.ov-bb .bb-readout .out { font-size: var(--fs-base); }
+.ov-bb .bb-compare { font-size: var(--fs-md); margin-bottom: 8px; }
+.ov-bb .bb-track { height: 6px; margin-bottom: 12px; }
+.ov-bb .bb-grid { gap: 8px 10px; margin-bottom: 10px; }
+.ov-bb .bb-card .field { font-size: var(--fs-sm); margin-bottom: 4px; }
+.ov-bb .bb-card input[type="number"] { padding: 6px 8px; font-size: var(--fs-lg); }
+.ov-bb .bb-ro { padding: 7px 9px; font-size: var(--fs-lg); }
+.ov-bb .bb-checks { margin-bottom: 12px; }
+.ov-bb .bb-config-actions { margin-bottom: 10px; }
+.ov-bb .bb-card .btn.sm { padding: 7px 12px; font-size: var(--fs-md); }
+.ov-bb .bb-card .toggle.lg { padding: 10px 12px; font-size: var(--fs-md); }
+.ov-bb .bb-card .toggle.lg .track { width: 44px; height: 24px; }
+.ov-bb .bb-card .toggle.lg .track::after { width: 16px; height: 16px; top: 3px; left: 3px; }
+.ov-bb .bb-card .toggle.lg input:checked + .track::after { transform: translateX(20px); }
+.ov-bb .bb-overrides { gap: 8px; margin-top: 10px; }
+.ov-bb .bb-overrides .btn { padding: 9px 12px; }
+/* There is no sidebar column to fold. */
+.overview .bb-col-toggle { display: none; }
+
+/* ---- OP rail. Circles joined by wide bars: filled = complete, the enlarged
+   gold ring = in progress (gold: "where you are"), outline = not started. */
+.op-rail {
+  flex: 0 0 150px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+.op-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 4px 14px;
+}
+.op-gear { width: 26px; height: 26px; }
+.op-gear[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+.op-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 10px 8px 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+/* The OPs share the rail's whole height evenly (the bars grow with them);
+   rows only shrink, and then scroll, when there are too many to fit. */
+.op {
+  --dot-col: 28px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-height: 26px;
+}
+/* The rail is drawn as one outlined channel: every bar and circle is laid
+   down twice -- a solid outer shape (z 1) and its hollow inside (z 3) -- so the
+   insides of all the not-yet-done OPs run together with no seams. A done OP
+   fills its inside, which makes that stretch one solid bar. */
+.op-list { isolation: isolate; }
+.op-rail { --op-line: var(--text-muted); --op-hole: var(--surface); }
+[data-theme="dark"] .op-rail { --op-line: var(--text); }
+.op::before, .op::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  height: 100%;
+  background: var(--op-line);
+}
+.op::before { left: calc(var(--dot-col) / 2 - 5px); width: 10px; z-index: 1; }
+.op::after { left: calc(var(--dot-col) / 2 - 3px); width: 6px; z-index: 3; background: var(--op-hole); }
+.op:last-child::before, .op:last-child::after { display: none; }
+.op[data-state="complete"]::after { background: var(--op-line); }
+.op-dot {
+  position: relative;
+  flex: none;
+  width: var(--dot-col);
+  height: var(--dot-col);
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.op-dot:disabled { cursor: default; }
+.op-dot:focus-visible { outline: 1px solid var(--gold); outline-offset: 1px; border-radius: 50%; }
+.op-dot::before, .op-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 50%;
+}
+.op-dot::before { width: 18px; height: 18px; z-index: 1; background: var(--op-line); }
+/* z 4: above every bar's inside, including the OP's own outgoing bar (.op::after paints after the dot). */
+.op-dot::after { width: 14px; height: 14px; z-index: 4; background: var(--op-hole); }
+.op[data-state="complete"] .op-dot::after { background: var(--op-line); }
+/* In progress: enlarged, gold ring around a gold core. */
+/* One element, not two stacked circles: the Overview's fractional fit zoom
+   rounds two boxes to different pixels, which drew the core off-centre. z 5
+   puts it over every bar. */
+.op[data-state="active"] .op-dot::before {
+  width: 28px;
+  height: 28px;
+  z-index: 5;
+  background: var(--gold);
+  box-shadow: inset 0 0 0 2px var(--gold), inset 0 0 0 5px var(--op-hole);
+}
+.op[data-state="active"] .op-dot::after { display: none; }
+.op-name {
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-base);
+  color: var(--text-muted);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.op-name:hover { color: var(--text); }
+.op[data-state="active"] .op-name { color: var(--text); font-weight: 600; }
+.op-input { flex: 1 1 auto; min-width: 0; width: 0; padding: 3px 5px; font-size: var(--fs-md); }
+.op-del { flex: none; width: 22px; height: 22px; }
+.op-tools { display: grid; gap: 6px; padding: 0 10px 10px 12px; }
+.op-tools:empty { display: none; }
+.op-tools .btn { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.ov-seq > .sidebar-section.pinned { padding: 12px; }
+
+/* ---- tables: dense hairline rows, eyebrow heads, tabular numbers in fixed slots */
+.ov-section + .ov-section { margin-top: 16px; }
+.ov-section > .section-title { margin-bottom: 2px; }
+.group-count { font-weight: 400; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.ov-split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+
+.ov-table { background: transparent; border-radius: 0; overflow: visible; }
+.ov-table thead th {
+  position: static;
+  padding: 4px 8px;
+  background: none;
+  font-family: var(--font);
+  font-weight: 600;
+  font-stretch: 75%;
+  border-bottom-color: var(--border);
+}
+.ov-table thead th.num, .ov-table td.num { text-align: right; }
+.ov-table tbody th {
+  position: static;
+  padding: 8px 8px 2px;
+  background: none;
+  font-weight: 600;
+  font-stretch: 75%;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--border);
+}
+.ov-table td { height: 22px; padding: 1px 8px; font-size: var(--fs-base); line-height: 18px; }
+.ov-table tr:last-child td { border-bottom: 1px solid var(--border); }
+.ov-table td.num { font-weight: 400; font-variant-numeric: tabular-nums; }
+.ov-tag {
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
+  color: var(--text-muted);
+}
+.ov-units { display: inline-block; width: 3.2ch; margin-left: 4px; text-align: left; font-size: var(--fs-sm); color: var(--text-faint); }
+.ov-val { display: inline-block; text-align: right; font-weight: 600; }
+.ov-rate { font-size: var(--fs-sm); color: var(--text-faint); }
+.ov-status { font-size: var(--fs-xs); font-weight: 600; font-stretch: 75%; letter-spacing: .08em; }
+.ov-status.st-ok { color: var(--ok); }
+.ov-table td.ov-state { padding-top: 1px; padding-bottom: 1px; }
+
+/* The valve's own colour: a 4 x 14 tag before its channel. */
+.ov-ch { font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.v-color { display: inline-block; width: 4px; height: 14px; margin-right: 8px; vertical-align: -2px; border-radius: 1px; }
+
+/* The valve's state is the control: CLOSED neutral, OPEN in the ok tint, a
+   live hazard in danger, bang-bang in warn. */
+.ov-valve {
+  width: 100%;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 87.5%;
+  letter-spacing: .08em;
+  cursor: pointer;
+}
+.ov-valve:hover:not(:disabled) { border-color: var(--text-faint); color: var(--text); }
+.ov-valve:disabled { opacity: .45; cursor: not-allowed; }
+.ov-valve:focus-visible { outline: 1px solid var(--text-muted); outline-offset: 1px; }
+.ov-valve .v-lock svg { display: block; }
+.ov-valve[data-state="open"] {
+  background: var(--ok-bg);
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+  color: var(--ok);
+}
+.ov-valve[data-hazard="true"][data-state="open"] { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
+/* Owned by a live bang-bang loop: yellow for as long as it is, with no claim
+   about open or closed. Full strength, not dimmed like a locked valve. */
+.ov-valve[data-bb="true"] {
+  background: var(--warn-bg);
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+  color: var(--warn);
+}
+.ov-valve[data-bb="true"]:disabled { opacity: 1; }
+/* On a live loop's side (indicateValves): yellow edge, real state still shown. */
+.ov-valve[data-bb-side="true"] { border-color: var(--warn); }
+
+/* ---- system status: label left, value right */
+.ov-kv { width: 100%; border-collapse: collapse; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.ov-kv th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--text-muted);
+  padding: 1px 10px 1px 0;
+  white-space: nowrap;
+  vertical-align: top;
+}
+.ov-kv th.sub { padding-left: 10px; color: var(--text-faint); font-size: var(--fs-sm); }
+.ov-kv td { text-align: right; color: var(--text); padding: 1px 0; overflow-wrap: anywhere; }
+.ov-kv td.st-ok { color: var(--ok); }
+.ov-kv td.st-warn { color: var(--warn); }
+.ov-kv td.st-danger { color: var(--danger); font-weight: 600; }
+.ov-kv td.st-stale { color: var(--text-faint); }
+
+/* ---- Timers & leak checks, top of the log column (timers.js timerSection).
+   Presets in one row; the list scrolls inside itself past four leak checks,
+   the event log under it shrinks to make room. */
+.ov-timers .section-title { margin-bottom: 4px; }
+.tm-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+.tm-presets .eyebrow { margin: 0 4px 0 0; }
+.tm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 440px;   /* four leak-check cards */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tm-list > * { flex: none; }
+.tm-list .empty-note { padding: 2px 0; text-align: left; }
+
+/* ---- Notifications: where the toasts land on the Overview (util.js
+   toastsInto). A short log: time, the kind's shape, the message. */
+.ov-notes .note-list { flex: none; height: 96px; }
+.note-line { align-items: baseline; }
+.note-line .toast-shape svg { width: 8px; height: 8px; }
+.note-line[data-kind="error"] .lm { color: var(--danger); }
+.note-line[data-kind="warn"] .lm { color: var(--warn); }
+.note-list:empty::before { content: "Nothing yet"; display: block; padding: 0 8px; color: var(--text-faint); }
+
+/* ---- PANDA tap, under the event log */
+.ov-tap .section-title .toggle { text-transform: none; letter-spacing: 0; font-stretch: 100%; font-weight: 400; color: var(--text-muted); }
+.ov-tap .empty-note { padding: 4px 0; text-align: left; }
+.tap-list {
+  height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 2px 0;
+}
+.tap-line { display: flex; gap: 8px; padding: 0 8px; color: var(--text-muted); }
+.tap-line .lt { flex: none; color: var(--text-faint); font-stretch: 87.5%; }
+.tap-line .td { flex: none; width: 2.5ch; color: var(--text-faint); font-weight: 600; font-stretch: 75%; }
+.tap-line .lm { min-width: 0; white-space: pre-wrap; word-break: break-all; }
+.tap-line[data-dir="tx"] .lm { color: var(--text); }
+.tap-drop { color: var(--warn); }

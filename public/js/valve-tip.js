@@ -13,7 +13,8 @@
  * whose own clock is off does not misreport them.
  */
 import { bus } from './bus.js';
-import { el, clear, fmtElapsed, fmtClock } from './util.js';
+import { el, clear, fmtElapsed, fmtClock, fmtCurrent } from './util.js';
+import { tabZoom, cssRect } from './tab-zoom.js';
 
 let tip = null;
 let current = null;   // { node, valve, detail }
@@ -57,9 +58,11 @@ function update() {
 
   clear(tip);
   tip.dataset.state = owner ? 'bb' : (v.state || 'closed');
+  // The name only when it says something the tag does not ("GROUND GN2 VENT" / "Ground GN2 Vent" is one fact).
+  const same = (a, b) => String(a).toLowerCase().replace(/[^a-z0-9]/g, '') === String(b).toLowerCase().replace(/[^a-z0-9]/g, '');
   tip.append(el('div.vt-name', {},
     el('span.vt-tag', { text: tag }),
-    el('span', { text: tag === valve.id ? valve.name : `${valve.id} — ${valve.name}` })));
+    same(tag, valve.name) ? null : el('span', { text: valve.name })));
 
   if (owner) {
     const age = bus.sinceServer(v.bbSince);
@@ -71,6 +74,11 @@ function update() {
         text: `Pulsed by the board (${owner.name}). Its position is not reported edge by edge, `
           + 'so none is shown. Disable the controller to command it by hand.',
       })
+    );
+  } else if (v.unknown) {
+    tip.append(
+      el('div.vt-head', {}, el('b', { text: 'UNKNOWN' })),
+      el('div.vt-sub', { text: `Its controller is not connected. The last state it reported was ${v.state === 'open' ? 'OPEN' : 'CLOSED'}; that is not current.` })
     );
   } else {
     const age = bus.sinceServer(v.at);
@@ -88,6 +96,21 @@ function update() {
         text: `${side.name} is under board bang-bang control. This valve stays under GC command.`,
       }));
     }
+  }
+
+  // The channel's measured current, when its board reports one.
+  if (Number.isFinite(v.dc?.amps)) {
+    tip.append(el('div.vt-detail.vt-current', {
+      text: `${v.dc.id || `ch ${valve.channel}`} · ${fmtCurrent(v.dc.amps)}`
+        + (typeof v.dc.energized === 'boolean' ? ` · ${v.dc.energized ? 'energized' : 'de-energized'}` : ''),
+    }));
+  }
+
+  // A coil that is not doing what it was told, as the controller found it
+  // (cRIO drivers; PROTOCOL 4.1). Under a regulator too: a pulsing coil is
+  // allowed to disagree with the last command, a dead one is not.
+  if (v.dc?.fault) {
+    tip.append(el('div.vt-detail.vt-fault', { text: `FEEDBACK FAULT — ${v.dc.id}: ${v.dc.fault}` }));
   }
 
   for (const line of detail?.(valve) || []) {
@@ -110,12 +133,12 @@ function provenance(v) {
 
 /** Beside the valve, flipped to whichever side has room. */
 function place() {
-  const r = current.node.getBoundingClientRect();
+  const r = cssRect(current.node), z = tabZoom();
   const w = tip.offsetWidth, h = tip.offsetHeight;
   let x = r.right + 10;
-  if (x + w > window.innerWidth - 8) x = r.left - w - 10;
+  if (x + w > window.innerWidth / z - 8) x = r.left - w - 10;
   let y = r.top + r.height / 2 - h / 2;
-  y = Math.max(8, Math.min(window.innerHeight - h - 8, y));
+  y = Math.max(8, Math.min(window.innerHeight / z - h - 8, y));
   tip.style.left = `${Math.max(8, x)}px`;
   tip.style.top = `${y}px`;
 }

@@ -1,6 +1,6 @@
 /* page-config.js — configuration editor.
  *
- * Five tabs:
+ * Five tabs (StandScript has its own page, scripts.html):
  *   Autosequences — swimlane timeline editor (seq-editor.js).
  *   Channels      — every sensor and valve: name, group, order, range and
  *                   hardware channel, by drag and drop (channel-editor.js).
@@ -18,6 +18,8 @@ import { bootPage } from './chrome.js';
 import { $, el, clear, icon, toast, confirmAction, debounce } from './util.js';
 import { createSequenceEditor } from './seq-editor.js';
 import { createChannelEditor } from './channel-editor.js';
+import { createCrioChannelEditor } from './crio-channel-editor.js';
+import { scriptsCapable } from './scripts-model.js';
 
 const content = await bootPage('config', { sidebar: false });
 
@@ -37,6 +39,14 @@ const channelEditor = createChannelEditor({
   getWiring: () => wiring,
   markDirty: () => markDirty(),
 });
+// On --driver=crio the Channels tab edits the `crio` section of the wiring file
+// (modules, relay lines, coil sense); every other driver keeps the board above.
+const crioChannelEditor = createCrioChannelEditor({
+  getDraft: () => draft,
+  getWiring: () => wiring,
+  markDirty: () => markDirty(),
+});
+const channelsTab = () => (wiring.kind === 'crio' ? crioChannelEditor : channelEditor);
 const seqEditor = createSequenceEditor({
   getDraft: () => draft,
   markDirty: () => markDirty(),
@@ -56,13 +66,13 @@ content.append(
       el('h1', { text: 'Configuration' }),
       el('span.sub#cfg-sub', { text: 'config/stand.json' }),
       el('div#cfg-actions', { style: { marginLeft: 'auto', display: 'flex', gap: '8px', alignItems: 'center' } },
-        el('span.chip.warn.hidden#dirty-chip', {}, el('span.dot'), 'Unsaved changes'),
+        el('span.chip.warn.hidden#dirty-chip', { text: 'Unsaved changes' }),
         el('div.config-status-wrap', {},
           el('button.chip.config-status#cfg-status', {
             type: 'button',
             title: 'Loaded.',
             onclick: () => $('#cfg-status-pop')?.classList.toggle('hidden'),
-          }, el('span.dot'), el('span#cfg-status-text', { text: 'Loaded' })),
+          }, el('span#cfg-status-text', { text: 'Loaded' })),
           el('div.config-status-pop.hidden#cfg-status-pop')
         ),
         el('button.btn', { text: 'Validate', onclick: () => validate(true) }),
@@ -107,6 +117,10 @@ function renderTabs() {
       onclick: () => switchTab(id),
     }));
   }
+  // Scripts moved to its own page; a link, so anyone who looks for it here finds it.
+  if (scriptsCapable(bus.state)) {
+    host.append(el('a.tab', { href: '/scripts.html', title: 'StandScript has its own page', style: { marginLeft: 'auto' }, text: 'Scripts →' }));
+  }
 }
 
 function switchTab(id) {
@@ -131,7 +145,7 @@ function render() {
   clear(panel);
   content.classList.toggle('seq-tab', activeTab === 'sequences');
   if (activeTab === 'sequences') seqEditor.mount(panel);
-  else if (activeTab === 'channels') channelEditor.mount(panel);
+  else if (activeTab === 'channels') channelsTab().mount(panel);
   else if (activeTab === 'alerts') panel.append(alertsTab());
   else if (activeTab === 'general') panel.append(generalTab());
   else panel.append(jsonTab());
@@ -164,10 +178,6 @@ function generalTab() {
         segRow('Default theme', 'What a station opens in. Each station can still switch from the header.',
           [{ value: 'dark', label: 'DARK' }, { value: 'light', label: 'LIGHT' }],
           ui.defaultTheme || 'dark', set((v) => { ui.defaultTheme = v; })),
-        colorRow('Accent colour', 'The signal colour: focus, selection, the running sequence.',
-          ui.accent, set((v) => { ui.accent = v; })),
-        numberRow('Valve grid columns', 'Actuator cards per row on the Control Grid.',
-          ui.gridColumns, set((v) => { ui.gridColumns = v; }), { min: 1, max: 8 }),
       ]),
       settingsGroup('Safety', [
         toggleRow('Require ARM to actuate', 'Valves marked "requires ARM" only move while the stand is armed.',
@@ -259,19 +269,22 @@ function alertsTab() {
           alerts.sound !== false, set((v) => { alerts.sound = v; })),
       ])
     ),
-    el('div.alert-table-wrap', {},
-      el('table.alert-table', {},
-        el('thead', {}, el('tr', {},
-          el('th', { text: 'PT' }),
-          el('th', { text: 'Name' }),
-          el('th.num', { text: 'Range' }),
-          el('th.num', { text: 'Now' }),
-          ALERT_COLS.map(([k, label]) => el('th.num', { class: k.startsWith('danger') ? 'major' : 'minor', text: label }))
-        )),
-        body
-      )
+    el('section.cfg-pane.canvas.alert-pane', {},
+      paneHead('PT bounds', `${rows.length} transducer${rows.length === 1 ? '' : 's'} · Now is coloured by the bounds below`),
+      el('div.alert-table-wrap', {},
+        el('table.alert-table', {},
+          el('thead', {}, el('tr', {},
+            el('th', { text: 'PT' }),
+            el('th', { text: 'Name' }),
+            el('th.num', { text: 'Range' }),
+            el('th.num', { text: 'Now' }),
+            ALERT_COLS.map(([k, label]) => el('th.num', { class: k.startsWith('danger') ? 'major' : 'minor', text: label }))
+          )),
+          body
+        )
+      ),
+      rows.length ? null : el('p.settings-intro', { text: 'This stand has no pressure sensors.' })
     ),
-    rows.length ? null : el('p.settings-intro', { text: 'This stand has no pressure sensors.' }),
     valveAlertsSection(alerts)
   );
 }
@@ -300,8 +313,20 @@ function valveAlertsSection(alerts) {
   };
   redraw();
 
-  return el('section.valve-alerts', {},
-    el('h3.eyebrow', { text: 'Valve alerts' }),
+  const add = el('button.btn.sm', {
+    text: '+ Add valve alert',
+    onclick: () => {
+      const first = draft.valves?.[0];
+      if (!first) { toast('This stand has no valves', 'error'); return; }
+      alerts.valves.push({ valve: first.id, state: 'open', afterSeconds: 60, level: 'minor' });
+      markDirty();
+      redraw();
+      body.lastElementChild?.querySelector('select')?.focus();
+    },
+  });
+
+  return el('section.valve-alerts.cfg-pane.canvas', {},
+    paneHead('Valve alerts', 'a valve left in a state too long', add),
     el('p.settings-intro', {
       text: 'Raise an alert when a valve has been in a state longer than you set — a vent left open, a fill left '
         + 'running, bang-bang on longer than a press should take. Measured from when the valve last changed '
@@ -320,19 +345,7 @@ function valveAlertsSection(alerts) {
         )),
         body
       )
-    ),
-    el('button.btn.sm', {
-      style: { marginTop: '10px' },
-      text: '+ Add valve alert',
-      onclick: () => {
-        const first = draft.valves?.[0];
-        if (!first) { toast('This stand has no valves', 'error'); return; }
-        alerts.valves.push({ valve: first.id, state: 'open', afterSeconds: 60, level: 'minor' });
-        markDirty();
-        redraw();
-        body.lastElementChild?.querySelector('select')?.focus();
-      },
-    })
+    )
   );
 }
 
@@ -472,7 +485,7 @@ function alertRow(r) {
     return el(`td.num.${k.startsWith('danger') ? 'major' : 'minor'}`, {}, input);
   });
 
-  const tr = el('tr', { style: { '--group-color': r.group?.color || 'var(--border-strong)' } },
+  const tr = el('tr', {},
     el('td.alert-pt', {},
       el('span.alert-pt-tag', { text: (r.tag || r.id).replace(/\n/g, ' ') }),
       r.board ? el('span.alert-board', { text: 'BOARD', title: 'The bang-bang board\'s own transducer' }) : null),
@@ -511,10 +524,8 @@ bus.on('state', () => {
 // =========================================================== JSON TAB =====
 
 function jsonTab() {
-  const card = el('div.card', {},
-    el('h3', { text: 'Raw configuration' }),
-    el('p', {}, 'Full JSON, including the P&ID layout and sensor calibrations. Edits here are picked up when you switch tabs or save.'),
-    el('div', { style: { display: 'flex', gap: '8px', marginBottom: '10px', flexWrap: 'wrap' } },
+  const card = el('section.cfg-pane.canvas.cfg-json', {},
+    paneHead('Raw configuration', 'full JSON, incl. the P&ID layout and calibrations · picked up when you switch tabs or save',
       el('button.btn.sm', { html: `${icon('download', 13)} Download`, onclick: download }),
       el('label.btn.sm', { style: { cursor: 'pointer' } }, 'Upload…',
         el('input', { type: 'file', accept: '.json', style: { display: 'none' }, onchange: upload })
@@ -637,11 +648,15 @@ async function save() {
       message: [
         'This save moves at least one sensor or valve to a different hardware channel.',
         '',
-        wiring.live
-          ? 'The NI-DAQ and PANDA links restart on the new wiring (a second or two of no readings), '
-            + 'then EVERY ACTUATOR is driven to its safe state. Every station reloads.'
-          : 'EVERY ACTUATOR is driven to its safe state, then every station reloads. '
-            + (wiring.available ? 'The wiring file takes effect the next time the real stand is driven.' : ''),
+        wiring.kind === 'crio'
+          ? 'EVERY ACTUATOR is driven to its safe state, the wiring file is backed up and saved, and the controller '
+            + 'is sent a new bundle carrying it (the controller rebuilds its module tasks on the new wiring; '
+            + 'it holds the bundle until the stand is disarmed).'
+          : wiring.live
+            ? 'The NI-DAQ and PANDA links restart on the new wiring (a second or two of no readings), '
+              + 'then EVERY ACTUATOR is driven to its safe state. Every station reloads.'
+            : 'EVERY ACTUATOR is driven to its safe state, then every station reloads. '
+              + (wiring.available ? 'The wiring file takes effect the next time the real stand is driven.' : ''),
       ].join('\n'),
       confirmLabel: 'Save & Rewire',
       danger: true,
@@ -684,15 +699,25 @@ async function commitSave(valid) {
   if (res.ok) {
     dirty = false;
     $('#dirty-chip')?.classList.add('hidden');
-    channelEditor.saved();
+    channelsTab().saved();
     // A wiring-only save changes nothing in stand.json, so no reload follows
     // to fetch the new file; take it from the server now.
     wiring = await loadWiring();
     if (activeTab === 'channels') render();
-    // Deliberately not "reloading": whether this page reloads depends on what
-    // moved, and the config event says which a moment later. Claiming a reload
-    // that does not come is worse than saying less.
-    toast('Configuration saved', 'ok');
+    // Saved is not applied. On a cRIO driver the controller may have refused the
+    // new program or be holding it until the stand is disarmed or idle, and the
+    // save's reply says so: never claim an application the controller did not make.
+    const held = (res.controller || []).find((c) => c.state === 'differs');
+    if (held) {
+      toast(held.refused
+        ? `Configuration saved, but the controller REFUSED it: ${held.reason}. It keeps its previous program (the Scripts page shows why).`
+        : `Configuration saved. The controller has not taken it yet: ${held.reason}.`, held.refused ? 'error' : 'warn', 8000);
+    } else {
+      // Deliberately not "reloading": whether this page reloads depends on what
+      // moved, and the config event says which a moment later. Claiming a reload
+      // that does not come is worse than saying less.
+      toast('Configuration saved', 'ok');
+    }
   } else {
     showStatus('error', 'Server rejected the configuration', res.errors || [res.error]);
   }
@@ -712,7 +737,7 @@ async function revert() {
   dirty = false;
   $('#dirty-chip')?.classList.add('hidden');
   seqEditor.reset();
-  channelEditor.reset();
+  channelsTab().reset();
   render();
   showStatus('', 'Reverted to the running configuration.');
 }
@@ -772,10 +797,18 @@ function wiringBody() {
 // line up down the whole group.
 
 function settingsGroup(title, rows) {
-  return el('section.settings-group', {},
-    el('h3.eyebrow', { text: title }),
+  return el('section.settings-group.cfg-pane.insp', {},
+    paneHead(title),
     el('div.settings-rows', {}, rows)
   );
+}
+
+/** A region's 32px header band (STYLE_GUIDE §5 Config): eyebrow title, optional sub line and tools. */
+function paneHead(title, sub = null, ...tools) {
+  return el('div.cfg-pane-head', {},
+    el('h3.eyebrow', { text: title }),
+    sub ? el('span.sub', { text: sub }) : null,
+    tools.length ? el('div.end', {}, tools) : null);
 }
 
 function settingRow(label, hint, control, { wide = false } = {}) {
@@ -813,19 +846,6 @@ function numberRow(label, hint, value, onChange, { min, max, unit = '' } = {}) {
       },
     }),
     el('span.setting-unit', { text: unit })
-  ));
-}
-
-function colorRow(label, hint, value, onChange) {
-  const hex = el('span.setting-hex', { text: (value || '#3b82f6').toLowerCase() });
-  return settingRow(label, hint, el('div.setting-color', {},
-    el('input', {
-      type: 'color', value: value || '#3b82f6',
-      'aria-label': label,
-      oninput: (e) => { hex.textContent = e.target.value; },
-      onchange: (e) => onChange(e.target.value),
-    }),
-    hex
   ));
 }
 

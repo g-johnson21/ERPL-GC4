@@ -196,3 +196,27 @@ test('two modules in one slot are refused', () => {
   assert.match(validateWiring(hw, cfg).join('\n'), /both in slot 2/);
   assert.equal(niModules(hw).length, 4);
 });
+
+test('load cell calibration: read, set and validated, never defaulted', async () => {
+  const { lcCal, setLcCal, lcCalibrated } = await import('./wiring-model.js');
+  const hw = load('hardware-moe.json');
+  const cfg = load('moe.json');
+  if (!hw.nidaq?.cards?.lc || !Object.values(hw.nidaq.channelMap).includes('LC1')) return;   // MOE wiring without the LC card
+  hw.nidaq.cards.lc.channelMeta = {};
+  assert.deepEqual(lcCal(hw, 'LC1'), {});
+  assert.equal(lcCalibrated(lcCal(hw, 'LC1')), false, 'nothing set: not calibrated');
+  assert.equal(lcCal(hw, 'LOX-TANK-PT'), null, 'not a load cell');
+
+  setLcCal(hw, 'LC1', { capacityLbf: 2000 });
+  assert.ok(validateWiring(hw, cfg).some((e) => /give ratedMvPerV/.test(e)), 'capacity alone is refused, not defaulted to 3 mV/V');
+  setLcCal(hw, 'LC1', { ratedMvPerV: 2.5 });
+  assert.equal(lcCalibrated(lcCal(hw, 'LC1')), true);
+  assert.deepEqual(validateWiring(hw, cfg), []);
+  const idx = Object.entries(hw.nidaq.channelMap).find(([, id]) => id === 'LC1')[0].slice(2);
+  assert.deepEqual(hw.nidaq.cards.lc.channelMeta[idx], { capacityLbf: 2000, ratedMvPerV: 2.5 });
+
+  setLcCal(hw, 'LC1', { capacityLbf: undefined, ratedMvPerV: undefined });
+  assert.equal(hw.nidaq.cards.lc.channelMeta[idx], undefined, 'cleared fields leave no empty entry');
+  setLcCal(hw, 'LC1', { capacityLbf: -5, ratedMvPerV: 2 });
+  assert.ok(validateWiring(hw, cfg).some((e) => /capacityLbf must be a positive/.test(e)));
+});

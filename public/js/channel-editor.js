@@ -15,16 +15,21 @@
  * draft; the server validates both together and refuses a rewire while armed.
  */
 import { el, clear, icon, toast, confirmAction } from './util.js';
+import { COLOR_PRESETS, cleanColor, colorCss } from './data-layout.js';
+import { tabZoom } from './tab-zoom.js';
 import {
   inventory, sourceOf, sourceLabel, sensorOn, setSensorSource, setValveChannel,
   renameInWiring, removeFromWiring, freeSensorChannel, syncNiSpan, niSpan, hasNiSpan,
   inputsFor, suits, tcType, setTcType, KIND_DEFAULTS, TC_TYPES, DC_CHANNELS,
   NI_MODULES, NI_SLOTS, niModules, canAddNiModule, addNiModule, setNiSlot, removeNiModule,
+  lcCal, setLcCal, lcCalibrated,
 } from './wiring-model.js';
 
 const SENSOR_KINDS = ['pressure', 'temperature', 'force', 'flow', 'level', 'voltage', 'other'];
 const VALVE_TYPES = ['solenoid', 'ball', 'butterfly', 'needle', 'igniter', 'motor'];
 const ID_RE = /^[A-Za-z0-9_-]+$/;
+/** A new group's colour: the --idle token, read as hex (a colour input and the config file both need one). */
+const idleHex = () => getComputedStyle(document.documentElement).getPropertyValue('--idle').trim();
 
 /** The NI module that carries each kind, where there is one. */
 const NI_CARD_FOR = { pressure: 'pt', temperature: 'tc', force: 'lc' };
@@ -64,7 +69,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
     for (const item of items()) {
       let col = byId.get(item.group);
       if (!col) {
-        col = { id: item.group, label: item.group || 'Other', color: '#64748b', defined: false, items: [] };
+        col = { id: item.group, label: item.group || 'Other', color: idleHex(), defined: false, items: [] };
         byId.set(col.id, col);
         cols.push(col);
       }
@@ -100,7 +105,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
   function moveGroup(id, beforeId) {
     const draft = getDraft();
     const groups = draft[groupsKey()];
-    if (!groups.some((g) => g.id === id)) groups.push({ id, label: id, color: '#64748b' });
+    if (!groups.some((g) => g.id === id)) groups.push({ id, label: id, color: idleHex() });
     const from = groups.findIndex((g) => g.id === id);
     const [g] = groups.splice(from, 1);
     let to = beforeId ? groups.findIndex((x) => x.id === beforeId) : -1;
@@ -229,7 +234,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       title: `Delete ${item.id}?`,
       message: others.length
         ? `${item.name} is still referenced in: ${others.join(', ')}. Those references will need fixing before the configuration will save.`
-        : `${item.name} is removed from the ${view === 'sensors' ? 'Data page' : 'Control Grid'} and its wiring is cleared.`,
+        : `${item.name} is removed from the ${view === 'sensors' ? 'Data page' : 'Overview'} and its wiring is cleared.`,
       confirmLabel: 'Delete',
       danger: true,
     });
@@ -247,7 +252,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
     const taken = new Set(groups.map((g) => g.id));
     let n = 1;
     while (taken.has(`group${n}`)) n++;
-    groups.push({ id: `group${n}`, label: `New group ${n}`, color: '#64748b' });
+    groups.push({ id: `group${n}`, label: `New group ${n}`, color: idleHex() });
     changed();
     const inputs = host?.querySelectorAll('.ch-col-label');
     inputs?.[inputs.length - 1]?.select();
@@ -271,7 +276,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       el('div.ch-toolbar', {},
         el('div.seg', {},
           el('button', { type: 'button', class: view === 'sensors' ? 'active' : '', text: `Sensors · Data page (${getDraft().sensors.length})`, onclick: () => { view = 'sensors'; selected = null; render(); } }),
-          el('button', { type: 'button', class: view === 'valves' ? 'active' : '', text: `Valves · Control Grid (${getDraft().valves.length})`, onclick: () => { view = 'valves'; selected = null; render(); } }),
+          el('button', { type: 'button', class: view === 'valves' ? 'active' : '', text: `Valves · Overview (${getDraft().valves.length})`, onclick: () => { view = 'valves'; selected = null; render(); } }),
           wiring?.available && hw()?.nidaq
             ? el('button', { type: 'button', class: view === 'cards' ? 'active' : '', text: `NI-DAQ modules (${niModules(hw()).length})`, onclick: () => { view = 'cards'; selected = null; render(); } })
             : null
@@ -294,7 +299,11 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       view === 'cards'
         ? modulesPanel()
         : el('div.ch-body', {},
-          board(cols),
+          el('section.cfg-pane.canvas.ch-canvas', {},
+            el('div.cfg-pane-head', {},
+              el('span.eyebrow', { text: view === 'sensors' ? 'Data page columns' : 'Overview valve groups' }),
+              el('span.sub', { text: `${cols.length} group${cols.length === 1 ? '' : 's'}` })),
+            board(cols)),
           inspector()
         )
     ));
@@ -388,14 +397,14 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
 
     const list = el('div.ch-list', { dataset: { group: col.id } }, col.items.map(card));
 
-    return el('section.ch-col', { dataset: { group: col.id }, style: { '--group-color': col.color || '#64748b' } },
+    return el('section.ch-col', { dataset: { group: col.id }, style: { '--group-color': col.color || 'var(--idle)' } },
       el('header.ch-col-head', {
         title: 'Drag to move this group',
         onpointerdown: (e) => pressDrag(e, 'group', col.id),
       },
         el('span.ch-grip', { text: '⋮⋮' }),
         el('input.ch-col-color', {
-          type: 'color', value: col.color || '#64748b', title: 'Group colour',
+          type: 'color', value: col.color || idleHex(), title: 'Group colour',
           onchange: (e) => { ensure().color = e.target.value; changed(); },
         }),
         el('input.ch-col-label', {
@@ -457,7 +466,7 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       drag.dy = drag.y0 - r.top;
       drag.ghost = drag.node.cloneNode(true);
       drag.ghost.classList.add('ch-ghost');
-      drag.ghost.style.width = `${r.width}px`;
+      drag.ghost.style.width = `${r.width / tabZoom()}px`;
       drag.ghost.style.setProperty('--group-color', getComputedStyle(drag.node).getPropertyValue('--group-color'));
       if (drag.kind === 'group') drag.ghost.style.maxHeight = '220px';
       document.body.append(drag.ghost);
@@ -465,7 +474,8 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       document.body.classList.add('ch-dragging');
     }
     e.preventDefault();
-    drag.ghost.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px)`;
+    const z = tabZoom();
+    drag.ghost.style.transform = `translate(${(e.clientX - drag.dx) / z}px, ${(e.clientY - drag.dy) / z}px)`;
 
     const board = host.querySelector('.ch-board');
     autoScroll(board, e.clientX);
@@ -545,14 +555,16 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
   function inspector() {
     const item = items().find((x) => x.id === selected);
     if (!item) {
-      return el('aside.ch-inspector.empty', {},
+      return el('aside.ch-inspector.cfg-pane.insp.empty', {},
+        el('div.cfg-pane-head', {}, el('span.eyebrow', { text: view === 'sensors' ? 'Sensor' : 'Valve' })),
         el('p', { text: `Select a ${view === 'sensors' ? 'sensor' : 'valve'} to edit its name, group, range and wiring.` }));
     }
-    return el('aside.ch-inspector', {},
-      el('div.ch-insp-head', {},
+    return el('aside.ch-inspector.cfg-pane.insp', {},
+      el('div.cfg-pane-head.ch-insp-head', {},
+        el('span.eyebrow', { text: view === 'sensors' ? 'Sensor' : 'Valve' }),
         el('span.ch-insp-id', { text: item.id }),
         el('span.ch-insp-name', { text: item.name }),
-        el('button.btn.sm.danger', { type: 'button', style: { marginLeft: 'auto' }, onclick: () => deleteItem(item) }, 'Delete')
+        el('div.end', {}, el('button.btn.sm.danger', { type: 'button', onclick: () => deleteItem(item) }, 'Delete'))
       ),
       view === 'sensors' ? sensorFields(item) : valveFields(item)
     );
@@ -598,6 +610,37 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       el('span', { text: label }));
   }
 
+  /**
+   * The valve's tag colour on the Overview: the Data page's swatches (default,
+   * presets, remembered custom) and a custom picker. A div, not a label: a
+   * label would hand a click on its text to the first swatch.
+   */
+  function colorField(v) {
+    const set = (c) => { const clean = cleanColor(c); if (clean) v.color = clean; else delete v.color; commit(); };
+    const swatch = (c, label) => el('button.cp-swatch', {
+      type: 'button',
+      class: `${(c || null) === (v.color || null) ? 'active' : ''} ${c ? '' : 'cp-default'}`,
+      'aria-pressed': String((c || null) === (v.color || null)),
+      'aria-label': label, title: label,
+      style: { '--sw': colorCss(c, 'var(--idle)') },
+      onclick: () => set(c),
+    });
+    return el('div.ch-field', {},
+      el('span.ch-field-label', { text: 'Colour (Overview tag)' }),
+      el('div.cp-row', {},
+        swatch(null, 'Default (neutral)'),
+        COLOR_PRESETS.map((c) => swatch(c, `Preset ${c.replace('series-', '')}`)),
+        v.color?.startsWith('#') ? swatch(v.color, `Custom ${v.color}`) : null),
+      el('label.cp-custom', {},
+        el('input', {
+          type: 'color',
+          value: v.color?.startsWith('#') ? v.color : '#ffffff',
+          'aria-label': `Custom colour for ${v.id}`,
+          onchange: (e) => set(e.target.value),
+        }),
+        el('span', { text: 'Custom…' })));
+  }
+
   function groupSelect(item) {
     return select(columns().map((c) => [c.id, c.label]), item.group, (g) => moveItem(item.id, g, null));
   }
@@ -634,6 +677,42 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       item.name = name;
       commit();
     }));
+  }
+
+  /**
+   * A load cell's calibration on the NI-9237, from its certificate. Without
+   * it the DAQ reports the channel as uncalibrated and it never reads -- so
+   * it is asked for here, and nothing is guessed.
+   */
+  function loadCellFields(s, cal) {
+    const set = (patch) => { setLcCal(hw(), s.id, patch); commit(); };
+    const optNum = (value, onChange) => el('input.mono', {
+      type: 'number', step: 'any', value: Number.isFinite(value) ? String(value) : '', placeholder: 'from the certificate',
+      onchange: (e) => {
+        const v = e.target.valueAsNumber;
+        onChange(e.target.value === '' ? undefined : (Number.isFinite(v) && v > 0 ? v : null));
+      },
+    });
+    const rows = [
+      el('div.ch-row2', {},
+        field('Rated capacity (lbf)', optNum(cal.capacityLbf, (v) => {
+          if (v === null) { toast('Capacity must be a positive number', 'error'); render(); return; }
+          set({ capacityLbf: v });
+        })),
+        field('Rated output (mV/V)', optNum(cal.ratedMvPerV, (v) => {
+          if (v === null) { toast('Rated output must be a positive number', 'error'); render(); return; }
+          set({ ratedMvPerV: v });
+        }))),
+    ];
+    if (Number.isFinite(cal.slope)) {
+      rows.push(el('div.ch-note', {},
+        `A direct slope of ${cal.slope} lbf per V/V is set in the wiring file and overrides capacity and rated output. `,
+        el('button.btn.sm', { type: 'button', text: 'Remove slope', onclick: () => set({ slope: undefined }) })));
+    }
+    rows.push(lcCalibrated(cal)
+      ? el('div.ch-note', { text: 'The NI-9237 converts the bridge to lbf with these: lbf = V/V × capacity ÷ (rated mV/V ÷ 1000). Tare zeroes it.' })
+      : el('div.ch-note.warn', { text: 'Not calibrated: this load cell will not read until both are set. Take them from the load cell\'s calibration certificate.' }));
+    return rows;
   }
 
   function sensorFields(s) {
@@ -731,6 +810,8 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
         rows.push(field('Thermocouple type', select(TC_TYPES.map((t) => [t, `Type ${t}`]), tc, (t) => { setTcType(hw(), s.id, t); commit(); }),
           'Set on the NI 9211 channel; the wrong type reads plausible but wrong temperatures.'));
       }
+      const cal = lcCal(hw(), s.id);
+      if (cal) rows.push(...loadCellFields(s, cal));
       rows.push(el('div.ch-note', { text: `Shown as ch ${s.channel} on the Data page.` }));
     } else {
       rows.push(field('Channel number', num(s.channel, (v) => { s.channel = Math.max(0, Math.round(v)); commit(); }, { step: 1, min: 0 }),
@@ -756,7 +837,8 @@ export function createChannelEditor({ getDraft, getWiring, markDirty }) {
       idField(v),
       field('Short label', text(v.abbrev, (x) => { v.abbrev = x.trim() || v.name; commit(); }),
         'Shown where space is tight — the P&ID and narrow grid cards.'),
-      field('Group (Control Grid section)', groupSelect(v)),
+      field('Group (Overview valve group)', groupSelect(v)),
+      colorField(v),
       el('div.ch-row2', {},
         field('Type', select(VALVE_TYPES.map((t) => [t, t]), v.type, (x) => { v.type = x; commit(); })),
         field('PANDA channel', select(channels, String(v.channel), (x) => {

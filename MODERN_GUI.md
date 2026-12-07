@@ -1,5 +1,8 @@
 # MODERN_GUI — Revel-Inspired Interface Guide
 
+> **Superseded for visuals by [docs/STYLE_GUIDE.md](docs/STYLE_GUIDE.md)** (one typeface,
+> ERPL palette, the ERPL cut). §1–11 describe the earlier look; §12's traps still apply.
+
 > Branch: `ui-modernization` · Reference: [revel.io](https://www.revel.io/) (RevelTest / RevelC2)
 >
 > Revel builds browser-based hardware test & control software (aerospace, energy, defense).

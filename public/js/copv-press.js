@@ -31,9 +31,18 @@
  *
  * Stop ends the run: the loop off and GROUND GN2 PRESS shut. Vent does the
  * same and then opens GN2 VENT.
+ *
+ * ON THE cRIO DRIVERS none of the above is the tool: the press is the script
+ * sequence `copv_press` with a hold point per step (copv-press-script.js), the
+ * stand's pressStep snapshot says `script: true`, and this file only keeps the
+ * window, its dragging and which layout it holds. Legacy drivers never say
+ * `script`, so everything below behaves as it always did.
  */
 import { bus } from './bus.js';
+import { tabZoom } from './tab-zoom.js';
 import { el, clear, fmtValue, toast, shiftGate } from './util.js';
+import { isScriptTool, renderScriptWindow, tickScriptWindow } from './copv-press-script.js';
+import { bbField } from './gn2-card.js';
 
 const STORE_KEY = 'gc4-copv-press';
 const POS_KEY = 'gc4-copv-press-pos';
@@ -43,6 +52,9 @@ const DEFAULT_TIMEOUT_S = 60;
 /** How long the bus must hold at or over target before the plan moves on. */
 const SETTLE_MS = 500;
 
+const SCRIPT_KEY = 'gc4-copv-press-script';
+let scriptOpen = loadFlag(SCRIPT_KEY);   // script layout: whether this station opened the window
+let scriptLayout = false;                // whether the window currently holds the script layout
 let plan = load();   // { targets: [psi], waitS, timeoutS, next, open, pending, seen, attempted }
 let win = null;
 let ticker = null;
@@ -94,6 +106,8 @@ function valveName(id) { return bus.valve(id)?.name ?? id; }
 /** Open the setup dialog, prefilled from the current plan. */
 export function openCopvPressDialog() {
   if (bus.spectator || document.querySelector('.modal-backdrop')) return;
+  // A script tool has no setup dialog: its steps are script parameters.
+  if (isScriptTool()) { scriptOpen = true; saveFlag(SCRIPT_KEY, true); render(); return; }
   const snap = ps();
   const c = ctrl();
   if (!snap?.available || !c) {
@@ -195,20 +209,28 @@ export function openCopvPressDialog() {
 
 // ------------------------------------------------------------ the window --
 
+/** Script layout: shown while this station opened it or the COPV sequence is running (on any station). */
+function renderScript() {
+  const run = Boolean(bus.state?.sequence?.running && bus.state.sequence.id === ps()?.sequence);
+  win.hidden = !(scriptOpen || run);
+  if (win.hidden) { stopTicker(); scriptLayout = false; return; }
+  if (!scriptLayout) { renderScriptWindow(win, { startDrag, onClose: closeWindow }); scriptLayout = true; }
+  tickScriptWindow(win, shiftHeld);
+  startTicker();
+}
+
 function render() {
   if (!win) return;
+  if (isScriptTool()) return renderScript();
+  scriptLayout = false;
   const show = Boolean(plan?.open && plan.targets?.length);
   win.hidden = !show;
   clear(win);
   if (!show) { stopTicker(); return; }
 
-  const numberBox = (label, key, value, unit, onchange) =>
-    el('label.press-box', { dataset: { box: key } },
-      el('span.press-box-label', { text: label }),
-      el('span.press-box-input', {},
-        el('input.mono', { type: 'number', min: 0, step: 'any', value: String(value), onchange }),
-        el('span.press-unit', { text: unit })),
-      el('span.press-box-sub'));
+  const numberBox = (label, key, value, unit, onchange) => bbField(`${label} · ${unit}`,
+    el('input', { type: 'number', min: 0, step: 'any', value: String(value), 'aria-label': `${label}, ${unit}`, onchange }),
+    { box: key, sub: true });
 
   win.append(
     el('div.press-grip', { title: 'Drag to move · C to reconfigure', onpointerdown: startDrag },
@@ -219,19 +241,24 @@ function render() {
       el('span.press-grip-fill'),
       el('button.timer-icon-btn', { text: '⚙', title: 'Reconfigure (C)', 'aria-label': 'Reconfigure', onclick: openCopvPressDialog }),
       el('button.timer-icon-btn', { text: '✕', title: 'Close the tool', 'aria-label': 'Close', onclick: closeWindow })),
-    el('div.press-body', {},
-      el('div.press-reading', {},
-        el('select.press-reading-label.press-pt', {
+    // The bang-bang card's layout (chrome.js controllerCard): reading, grid,
+    // status + the primary action where PUSH CONFIG sits, then the overrides.
+    el('div.press-body.bb-card', {},
+      el('div.bb-readout', {},
+        el('span.now.press-reading-value', { style: { minWidth: '6ch' } }),
+        el('span.tgt', { text: 'psi' }),
+        el('span.out.press-out', { text: 'OFF', dataset: { tone: 'idle' } })),
+      el('div.gn2-pt', {},
+        el('span.field', { text: 'PT' }),
+        el('select.press-pt', {
           'aria-label': 'PT the GN2 loop regulates on',
           title: 'The PT the GN2 loop and its overpressure close read. Changes at once, armed or not.',
           onchange: choosePt,
         }, pressureSensors().map((g) => el('optgroup', { label: g.label },
-          g.sensors.map((x) => el('option', { value: x.id, text: ptTag(x), selected: x.id === ptId() }))))),
-        el('span.press-reading-value'),
-        el('span.press-unit', { text: 'psi' })),
-      el('div.press-delta'),
-      el('div.press-boxes', {},
-        numberBox('Next Target Pressure', 'target', plan.targets[Math.min(plan.next, plan.targets.length - 1)], 'psi', (e) => {
+          g.sensors.map((x) => el('option', { value: x.id, text: ptTag(x), selected: x.id === ptId() })))))),
+      el('div.bb-compare.press-delta'),
+      el('div.bb-grid', {},
+        numberBox('Next target', 'target', plan.targets[Math.min(plan.next, plan.targets.length - 1)], 'psi', (e) => {
           const v = Number(e.target.value);
           const i = Math.min(plan.next, plan.targets.length - 1);
           const limit = setpointMax();
@@ -241,20 +268,21 @@ function render() {
             e.target.value = plan.targets[i];
           }
         }),
-        numberBox('Wait Time', 'wait', plan.waitS, 's', (e) => {
+        numberBox('Wait', 'wait', plan.waitS, 's', (e) => {
           const v = Number(e.target.value);
           if (v >= 0) { plan.waitS = v; save(); } else e.target.value = plan.waitS;
         }),
-        numberBox('Step Timeout', 'timeout', plan.timeoutS, 's', (e) => {
+        numberBox('Step timeout', 'timeout', plan.timeoutS, 's', (e) => {
           const v = Number(e.target.value);
           if (v > 0 && v <= MAX_STEP_S) { plan.timeoutS = v; save(); }
           else { toast(`Step timeout must be between 0 and ${MAX_STEP_S} s`, 'error'); e.target.value = plan.timeoutS; }
         })),
-      el('div.press-status'),
-      el('div.press-actions', {},
-        el('button.btn.press-proceed', { text: 'Proceed', onclick: proceed }),
-        el('button.btn.press-stop', { text: 'Stop', onclick: stopRun }),
-        el('button.btn.danger.press-vent', { text: 'Vent', onclick: vent }))));
+      el('div.bb-config-actions', {},
+        el('span.bb-config-status.press-status', { role: 'status' }),
+        el('button.btn.sm.bb-push.press-proceed', { text: 'Proceed', onclick: proceed })),
+      el('div.bb-overrides', {},
+        el('button.btn.sm.press-stop', { text: 'Stop', onclick: stopRun }),
+        el('button.btn.sm.danger.press-vent', { text: 'Vent', onclick: vent }))));
 
   tick();
   startTicker();
@@ -310,6 +338,7 @@ function assess() {
 /** Everything that changes with time or telemetry, without rebuilding inputs. */
 function tick() {
   if (!win || win.hidden) return;
+  if (isScriptTool()) { if (scriptLayout) tickScriptWindow(win, shiftHeld); else render(); return; }
   if (settleAdvance()) return;   // re-rendered, which ticks again
   const a = assess();
   const { p, d, c, active, last, done, waitLeft, holding } = a;
@@ -348,14 +377,18 @@ function tick() {
   if (document.activeElement !== targetInput && !done) {
     targetInput.value = String(plan.targets[plan.next]);
   }
-  targetBox.querySelector('.press-box-sub').textContent = done ? 'all steps complete'
+  targetBox.querySelector('.bb-f-sub').textContent = done ? 'all steps complete'
     : Number.isFinite(p) ? `${fmtValue(Math.max(0, plan.targets[plan.next] - p), d)} psi to go` : '';
 
-  q('[data-box="wait"] .press-box-sub').textContent = waitLeft > 0 ? `${(waitLeft / 1000).toFixed(1)} s left` : '';
-  q('[data-box="timeout"] .press-box-sub').textContent = active
+  q('[data-box="wait"] .bb-f-sub').textContent = waitLeft > 0 ? `${(waitLeft / 1000).toFixed(1)} s left` : '';
+  q('[data-box="timeout"] .bb-f-sub').textContent = active
     ? `${Math.max(0, (active.timeoutMs - bus.sinceServer(active.startedAt)) / 1000).toFixed(0)} s left`
     : last ? `last ${(last.durationMs / 1000).toFixed(1)} s` : '';
   q('[data-box="timeout"] input').disabled = Boolean(active);
+
+  // The loop's state as a word, where the board cards show theirs.
+  const out = q('.press-out');
+  [out.textContent, out.dataset.tone] = active ? ['PRESSING', 'ok'] : holding ? ['HOLDING', 'ok'] : ['OFF', 'idle'];
 
   const override = !a.hard && a.soft.length > 0 && shiftHeld;
   const band = c ? ` ±${c.deadband}` : '';
@@ -494,6 +527,13 @@ async function vent(e) {
  * mark the target attempted, so a settle over it moves the plan on later.
  */
 function onState() {
+  if (isScriptTool()) {
+    // Cheap: this runs for every telemetry frame. Draw only when the window should appear or change layout.
+    const run = Boolean(bus.state?.sequence?.running && bus.state.sequence.id === ps()?.sequence);
+    if ((scriptOpen || run) === win?.hidden || ((scriptOpen || run) && !scriptLayout)) render();
+    return;
+  }
+  if (scriptLayout) { render(); return; }
   if (!plan) return;
   const last = ps()?.last;
   if (!last || last.startedAt === plan.seen) return;
@@ -515,6 +555,16 @@ function onState() {
 }
 
 function closeWindow() {
+  if (isScriptTool()) {
+    if (bus.state?.sequence?.running && bus.state.sequence.id === ps()?.sequence) {
+      toast('The COPV press sequence is running: Stop it, or let it finish', 'warn');
+      return;
+    }
+    scriptOpen = false;
+    saveFlag(SCRIPT_KEY, false);
+    render();
+    return;
+  }
   if (ps()?.active) {
     toast('A press step is in progress — wait for it to end, Stop, or Vent', 'warn');
     return;
@@ -533,7 +583,7 @@ function stopTicker() { if (ticker) { clearInterval(ticker); ticker = null; } }
 function placeWindow() {
   let pos = null;
   try { pos = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch { /* ignore */ }
-  applyPos(pos || { x: Math.max(16, window.innerWidth - 340), y: 96 });
+  applyPos(pos || { x: Math.max(16, window.innerWidth / tabZoom() - 340), y: 96 });
   window.addEventListener('resize', () => applyPos(currentPos()));
 }
 
@@ -542,8 +592,8 @@ function currentPos() {
 }
 
 function applyPos({ x, y }) {
-  const maxX = Math.max(0, window.innerWidth - 120);
-  const maxY = Math.max(0, window.innerHeight - 60);
+  const maxX = Math.max(0, window.innerWidth / tabZoom() - 120);
+  const maxY = Math.max(0, window.innerHeight / tabZoom() - 60);
   win.style.left = `${Math.min(maxX, Math.max(0, x))}px`;
   win.style.top = `${Math.min(maxY, Math.max(40, y))}px`;
 }
@@ -554,7 +604,7 @@ function startDrag(e) {
   const grip = e.currentTarget;
   const from = { px: e.clientX, py: e.clientY, ...currentPos() };
   grip.setPointerCapture(e.pointerId);
-  const move = (ev) => applyPos({ x: from.x + ev.clientX - from.px, y: from.y + ev.clientY - from.py });
+  const move = (ev) => applyPos({ x: from.x + (ev.clientX - from.px) / tabZoom(), y: from.y + (ev.clientY - from.py) / tabZoom() });
   const up = () => {
     grip.removeEventListener('pointermove', move);
     grip.removeEventListener('pointerup', up);
@@ -583,6 +633,13 @@ function load() {
 
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(plan)); } catch { /* ignore */ }
+}
+
+function loadFlag(key) {
+  try { return localStorage.getItem(key) === 'true'; } catch { return false; }
+}
+function saveFlag(key, on) {
+  try { localStorage.setItem(key, String(on)); } catch { /* ignore */ }
 }
 
 // Other tabs on this station share the plan.

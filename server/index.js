@@ -5,6 +5,8 @@
  *   node server/index.js                      simulator (default), port 8080
  *   node server/index.js --driver=udp --host=192.168.1.50
  *   node server/index.js --driver=serial --port-name=COM4 --baud=921600
+ *   node server/index.js --driver=crio-sim    real Python controller on this laptop, simulated plant
+ *   node server/index.js --driver=crio --crio-host=192.168.1.20 [--crio-port=7400]
  *   node server/index.js --port=8080 --config=config/stand.json
  *   node server/index.js --allow-remote-control  allow network operator stations
  *   node server/index.js --spectator-port=9090   read-only view elsewhere
@@ -24,9 +26,15 @@ import { fileURLToPath } from 'node:url';
 import { ConfigStore, validateConfig } from './config-store.js';
 import { HardwareStore, resolveHardwarePath } from './hardware-store.js';
 import { valveWiringChanged, inventory } from '../public/js/wiring-model.js';
+import { crioInventory } from '../public/js/crio-wiring-model.js';
+import { checkHardwareStand } from './hal/index.js';
 import { TapHub } from './tools/tap-hub.js';
+import { WebTap } from './tools/web-tap.js';
+import { OpsTracker } from './ops.js';
 import { createDriver, driverNames } from './hal/index.js';
 import { StandController } from './state.js';
+import { createCrioStand } from './crio/launch.js';
+import { validLogName } from './crio/remote-stand.js';
 import { createSpectatorServer } from './spectator.js';
 import { createAccessGate, safeNext, validPin, LOGIN_PAGE } from './auth.js';
 
@@ -42,6 +50,8 @@ const ALLOW_REMOTE_CONTROL = args['allow-remote-control'] === true || args['allo
 const CONTROL_BIND = ALLOW_REMOTE_CONTROL ? BIND : '127.0.0.1';
 const CONFIG_PATH = path.resolve(ROOT, args.config ?? 'config/stand.json');
 const DRIVER_NAME = args.driver ?? process.env.GC_DRIVER ?? 'simulator';
+/** The cRIO drivers have no HAL driver: the stand itself is remote (server/crio/). */
+const CRIO_DRIVER = DRIVER_NAME === 'crio' || DRIVER_NAME === 'crio-sim';
 
 /**
  * The read-only viewing port — see spectator.js.
@@ -74,7 +84,7 @@ const SPECTATOR_PORT = args['no-spectator'] || args.spectator === 'false'
  * This is a DISPLAY fact, not a permission: see `safety.requireDisarmToEditConfig`
  * for whether such a save is allowed while armed at all.
  */
-const IN_PLACE_SECTIONS = new Set(['autosequences', '$schema', 'alertBounds', 'alerts']);
+const IN_PLACE_SECTIONS = new Set(['autosequences', '$schema', 'alertBounds', 'alerts', 'ops']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -134,19 +144,58 @@ if (args['panda-tap']) {
 }
 
 /**
+ * The same tap, in the browser (the Overview page): fed from onRaw whether or
+ * not --panda-tap was given, off until an operator turns it on, and sent to
+ * operator stations only. Only the drivers that own a PANDA serial link have
+ * anything to show.
+ */
+const webTap = new WebTap({ send: (batch) => broadcast('tap', batch, { operatorsOnly: true }) });
+const TAP_AVAILABLE = DRIVER_NAME === 'stand' || DRIVER_NAME === 'panda';
+
+/**
  * The wiring file the Channels tab edits. On the real stand it is the file the
  * driver is built from; on any other driver it is this stand's wiring, edited
  * ahead of the day it is driven (and found by `stand`, so the MOE simulator
  * does not open Draco's).
  */
 let hardwareStore;
+/**
+ * `crio`: the file's `crio` section is the wiring, the Channels tab edits it and
+ * it goes to the controller in the bundle. Anything else is the cDAQ + PANDA
+ * wiring, exactly as before.
+ */
+const HARDWARE_KIND = DRIVER_NAME === 'crio' ? 'crio' : 'legacy';
 try {
-  hardwareStore = new HardwareStore(resolveHardwarePath({
+  const found = resolveHardwarePath({
     root: ROOT,
     explicit: args['hardware-config'] ?? (DRIVER_NAME === 'stand' ? 'config/hardware.json' : undefined),
     standName: configStore.get().meta?.standName,
-  }));
+    section: HARDWARE_KIND === 'crio' ? 'crio' : undefined,
+  });
+  hardwareStore = new HardwareStore(found, { kind: HARDWARE_KIND });
+  if (HARDWARE_KIND === 'crio') {
+    const explicit = args['hardware-config'];
+    if (explicit && explicit !== true && !found) {
+      throw new Error(`--hardware-config ${explicit} does not exist. Copy config/hardware-crio.example.json and fill it in.`);
+    }
+    if (found && !hardwareStore.crio) {
+      throw new Error(`${path.relative(ROOT, found)} has no "crio" section. Copy config/hardware-crio.example.json and fill it in.`);
+    }
+    // The same refusal the stand driver makes: one stand's wiring never drives another.
+    if (found) checkHardwareStand(hardwareStore.hardware, configStore.get().meta?.standName, args['hardware-config']);
+    if (!found) {
+      console.warn('[hardware] --driver=crio has no wiring file (--hardware-config=config/hardware-crio.json): '
+        + 'the bundle carries no wiring, and the controller keeps whatever wiring it already has.');
+    }
+  }
 } catch (err) {
+  if (HARDWARE_KIND === 'crio') {
+    console.error(`
+  DRIVER ERROR
+  ${err.message}
+`);
+    process.exit(1);
+  }
   console.error(`[hardware] wiring file unreadable, Channels tab will not edit wiring: ${err.message}`);
   hardwareStore = new HardwareStore(null);
 }
@@ -155,6 +204,7 @@ const WIRING_LIVE = DRIVER_NAME === 'stand';
 
 let driver;
 let driverOptions;
+let crio = null;
 try {
   driverOptions = {
     host: args.host,
@@ -175,16 +225,36 @@ try {
     // while StandController is still being constructed, so this resolves the
     // controller lazily instead of closing over a binding that may not exist.
     onEvent: (message, level) => emitDriverEvent(message, level),
-    onRaw: tapHub ? (direction, bytes) => tapHub.write(direction, bytes) : undefined,
+    onRaw: (direction, bytes) => { tapHub?.write(direction, bytes); webTap.write(direction, bytes); },
   };
-  driver = createDriver(DRIVER_NAME, driverOptions);
+  if (CRIO_DRIVER) {
+    crio = await createCrioStand({
+      driverName: DRIVER_NAME, configStore, args, root: ROOT, hardwareStore,
+      onEvent: (message, level) => emitDriverEvent(message, level),
+    });
+  } else {
+    driver = createDriver(DRIVER_NAME, driverOptions);
+  }
 } catch (err) {
-  console.error(`\n  DRIVER ERROR\n  ${err.message}\n  Available drivers: ${driverNames().join(', ')}\n`);
+  console.error(`\n  DRIVER ERROR\n  ${err.message}\n  Available drivers: ${[...driverNames(), 'crio', 'crio-sim'].join(', ')}\n`);
   process.exit(1);
 }
+// Backstop for a hard exit that skips shutdown(): never leave the child running.
+process.on('exit', () => crio?.kill());
 
-const stand = new StandController(configStore, driver, ROOT);
+const stand = crio ? crio.stand : new StandController(configStore, driver, ROOT);
 standRef = stand;
+
+// The OP rail (Overview page). Carried in every snapshot of either stand kind
+// by wrapping its snapshot() here rather than teaching both controllers about
+// it: the stand's own emits call this.snapshot(), so they pick it up too.
+const ops = new OpsTracker({ configStore, log: (level, message, source) => stand.log(level, message, source) });
+const standSnapshot = stand.snapshot.bind(stand);
+stand.snapshot = () => ({
+  ...standSnapshot(),
+  ops: ops.snapshot(),
+  tap: { available: TAP_AVAILABLE, enabled: webTap.enabled },
+});
 
 /**
  * The PIN on the control port — see auth.js.
@@ -208,6 +278,7 @@ try {
   await stand.start();
 } catch (err) {
   console.error(`\n  DRIVER STARTUP FAILED\n  ${err.message}\n`);
+  await crio?.close();
   process.exit(1);
 }
 
@@ -239,7 +310,7 @@ stand.on('config-reload', (cfg) => {
  * value of a viewing screen is that it shows the same numbers at the same
  * instant as the operator's, and two copies of this would eventually drift.
  */
-function openStream(req, res) {
+function openStream(req, res, { operator = false } = {}) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -248,14 +319,18 @@ function openStream(req, res) {
   });
   res.write('retry: 1000\n\n');
   res.write(`event: state\ndata: ${JSON.stringify(stand.snapshot())}\n\n`);
+  // Only the control port says so (spectator.js calls this without options),
+  // so anything operator-only fails closed on a viewing screen.
+  res.operator = operator;
   clients.add(res);
   req.on('close', () => clients.delete(res));
 }
 
-function broadcast(event, data) {
+function broadcast(event, data, { operatorsOnly = false } = {}) {
   if (!clients.size) return;
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of clients) {
+    if (operatorsOnly && !res.operator) continue;
     if (!res.write(payload)) {
       // Backpressure: a stalled browser must never stall the control loop.
       res.stalled = (res.stalled || 0) + 1;
@@ -350,7 +425,7 @@ server.listen(PORT, CONTROL_BIND, () => {
           `  ${'-'.repeat(58)}`,
         ]
       : []),
-    `  Driver     ${driver.status.name}  (${driver.status.detail})`,
+    `  Driver     ${stand.driver.status.name}  (${stand.driver.status.detail})`,
     // The PIN itself is never printed: the banner is what gets read over a
     // shoulder, which is the whole reason there is a PIN.
     access.enabled
@@ -372,7 +447,7 @@ async function handleApi(req, res, pathname, url) {
   const route = `${method} ${pathname}`;
 
   // --- streaming ---
-  if (route === 'GET /api/stream') return openStream(req, res);
+  if (route === 'GET /api/stream') return openStream(req, res, { operator: true });
 
   // --- access ---
   // What the login page needs: whether there is a PIN, whether this browser
@@ -411,11 +486,23 @@ async function handleApi(req, res, pathname, url) {
       available: hardwareStore.available,
       file: hardwareStore.path ? path.relative(ROOT, hardwareStore.path).split(path.sep).join('/') : null,
       live: WIRING_LIVE,
+      // 'crio': the Channels tab edits the file's crio section (public/js/crio-channel-editor.js).
+      kind: hardwareStore.kind,
       hardware: hardwareStore.hardware,
-      inventory: inventory(hardwareStore.hardware),
+      inventory: hardwareStore.kind === 'crio' ? crioInventory(hardwareStore.hardware) : inventory(hardwareStore.hardware),
     });
   }
   if (route === 'GET /api/state') return sendJson(res, 200, stand.snapshot());
+
+  // The StandScript files, the newest check of them and the sync state. cRIO
+  // drivers only; elsewhere it says so, and the Config page hides the tab.
+  // Control port only, like everything that reads or writes the program: the
+  // spectator listener has no route to it.
+  if (route === 'GET /api/scripts') {
+    if (!stand.scriptsStatus) return sendJson(res, 200, { available: false, capable: false, files: [], check: null, sync: [] });
+    if (!stand.lastCheck && stand.program) await stand.recheck();
+    return sendJson(res, 200, stand.scriptsStatus());
+  }
   if (route === 'GET /api/history') return sendJson(res, 200, stand.historySnapshot());
   if (route === 'GET /api/events') {
     const since = Number(url.searchParams.get('since') || 0);
@@ -434,6 +521,40 @@ async function handleApi(req, res, pathname, url) {
     return fs.createReadStream(file).pipe(res);
   }
 
+  // The controller's own recording (cRIO drivers): listed per node, and
+  // streamed from the node a chunk at a time. Read-only, and on this port only:
+  // the spectator listener has no route to it.
+  if (route === 'GET /api/crio/logs') {
+    return sendJson(res, 200, stand.listLogs ? await stand.listLogs() : { nodes: [] });
+  }
+  if (method === 'GET' && pathname.startsWith('/api/crio/logs/download/')) {
+    const [node, name, ...extra] = pathname.slice('/api/crio/logs/download/'.length).split('/');
+    if (!stand.streamLog || !node || !validLogName(name) || extra.length) {
+      return sendJson(res, 404, { ok: false, error: 'File not found' });
+    }
+    const chunks = stand.streamLog(node, name);
+    let first;
+    try { first = await chunks.next(); }
+    catch (err) { return sendJson(res, err.status || 502, { ok: false, error: err.message }); }
+    res.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${name}"`,
+    });
+    let closed = false;
+    res.on('close', () => { closed = true; });
+    try {
+      for (let c = first; !c.done && !closed; c = await chunks.next()) {
+        if (!res.write(c.value)) await new Promise((resolve) => { res.once('drain', resolve); res.once('close', resolve); });
+      }
+    } catch (err) {
+      // Headers are out: all that can be said is to cut the transfer short,
+      // so the browser shows a failed download rather than a short good file.
+      console.error(`[crio] log download of ${node}/${name} failed: ${err.message}`);
+      return res.destroy();
+    }
+    return res.end();
+  }
+
   // --- mutating ---
   if (method !== 'POST' && method !== 'PUT') {
     return sendJson(res, 404, { ok: false, error: `No route for ${route}` });
@@ -441,6 +562,15 @@ async function handleApi(req, res, pathname, url) {
 
   const body = await readJsonBody(req);
   const who = body.operator || 'operator';
+
+  // One script file: PUT /api/scripts/<name>.py  { source }. The same save
+  // rules as a config save (refused while a sequence runs; the old text is
+  // backed up), and the answer carries the check and what became of the sync.
+  if (method === 'PUT' && pathname.startsWith('/api/scripts/')) {
+    if (!stand.saveScript) return sendJson(res, 409, { ok: false, error: 'Scripts run on the cRIO drivers only' });
+    const result = await stand.saveScript(pathname.slice('/api/scripts/'.length), body.source, who);
+    return sendJson(res, result.ok ? 200 : 409, result);
+  }
 
   switch (route) {
     case 'POST /api/login': {
@@ -458,32 +588,54 @@ async function handleApi(req, res, pathname, url) {
     }
 
     case 'POST /api/arm':
-      return sendJson(res, 200, withState(stand.setArmed(body.armed, who)));
+      return sendJson(res, 200, withState(await stand.setArmed(body.armed, who)));
 
     case 'POST /api/abort':
-      return sendJson(res, 200, withState(stand.abort(body.reason || 'Operator abort')));
+      return sendJson(res, 200, withState(await stand.abort(body.reason || 'Operator abort')));
 
     case 'POST /api/abort/clear':
-      return sendJson(res, 200, withState(stand.clearAbort(who)));
+      return sendJson(res, 200, withState(await stand.clearAbort(who)));
+
+    // The OP rail. Every station sees the same list and the same current OP.
+    //   { index }  the OP now in progress (-1: none)
+    case 'POST /api/ops/current': {
+      const result = ops.setCurrent(body.index, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+    //   { ops: ['OP10', ...], current? }  the whole list, saved to stand.json
+    case 'POST /api/ops': {
+      const result = ops.setList(body.ops, body.current, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+
+    // The raw PANDA tap on the Overview page: { enabled }
+    case 'POST /api/tap': {
+      const enabled = Boolean(body.enabled);
+      if (enabled && !TAP_AVAILABLE) return sendJson(res, 409, withState({ ok: false, error: 'No PANDA serial link on this driver' }));
+      if (enabled !== webTap.enabled) stand.log('info', `PANDA tap ${enabled ? 'on' : 'off'} (Overview)`, who);
+      webTap.setEnabled(enabled);
+      return sendJson(res, 200, withState({ ok: true, enabled }));
+    }
 
     case 'POST /api/alerts/mute':
       return sendJson(res, 200, withState(stand.setAlertsMuted(body.muted, who)));
 
     case 'POST /api/valve': {
-      const result = body.toggle
+      // Awaited: a remote stand answers after a round trip to its node.
+      const result = await (body.toggle
         ? stand.toggleValve(body.id, { source: who })
-        : stand.commandValve(body.id, body.state, { source: who });
+        : stand.commandValve(body.id, body.state, { source: who }));
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     case 'POST /api/safe-all':
-      stand.safeAll(who);
+      await stand.safeAll(who);
       return sendJson(res, 200, withState({ ok: true }));
 
     // Zero instrumentation against its current reading:
     //   { sensors: ['PT1','PT4'] } | { kind: 'pressure' }  [, clear: true ]
     case 'POST /api/tare': {
-      const result = stand.tare(body, who);
+      const result = await stand.tare(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -491,12 +643,12 @@ async function handleApi(req, res, pathname, url) {
     // transducers behind it reporting exactly what they did before:
     //   { tanks: ['TK-LOX'] } | {}  [, clear: true ]
     case 'POST /api/tank-level/tare': {
-      const result = stand.tareTankLevels(body, who);
+      const result = await stand.tareTankLevels(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     case 'POST /api/controller': {
-      const result = stand.bangbang.set(body.id, body, who);
+      const result = await stand.bangbang.set(body.id, body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -504,25 +656,25 @@ async function handleApi(req, res, pathname, url) {
     // ended by the server on target or timeout.
     //   { target: psi, timeoutMs } | { stop: true } | { vent: true }
     case 'POST /api/press-step': {
-      const result = body.vent
+      const result = await (body.vent
         ? stand.pressStep.vent(who)
         : body.stop
           ? stand.pressStep.stop(body.reason || 'stopped by operator', who)
-          : stand.pressStep.start({ target: body.target, timeoutMs: body.timeoutMs }, who);
+          : stand.pressStep.start({ target: body.target, timeoutMs: body.timeoutMs }, who));
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     // The software GN2 bang-bang loop (MOE COPV fill):
     //   { sensor, setpoint, deadband, maxOpenMs, minIntervalMs, overpressure, enabled }, any subset
     case 'POST /api/gn2-press': {
-      const result = stand.gn2Press.set(body, who);
+      const result = await stand.gn2Press.set(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     // Draco GOX purge controller (PB6 on the Dragon TC):
     //   { enable: true, openAt, closeAt, maxOpenMs } | { enable: false } | { openAt, closeAt, maxOpenMs }
     case 'POST /api/gox-purge': {
-      const result = stand.goxPurge.set(body, who);
+      const result = await stand.goxPurge.set(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -531,12 +683,43 @@ async function handleApi(req, res, pathname, url) {
       return sendJson(res, result.ok ? 200 : 409, { ...result, state: stand.snapshot() });
     }
     case 'POST /api/sequence/start': {
-      const result = stand.sequencer.start(body.id, who);
+      const result = await stand.sequencer.start(body.id, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+
+    // Answer a hold point: SHIFT-gated in the browser like starting a sequence.
+    //   { token }  the token the telemetry showed for THIS hold; a stale one is refused
+    case 'POST /api/sequence/proceed': {
+      if (!stand.sequencer.proceed) return sendJson(res, 409, withState({ ok: false, error: 'Hold points run on the cRIO drivers only' }));
+      const result = await stand.sequencer.proceed({ token: body.token }, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+
+    // Check the scripts (the controller's checker; the local copy when no controller is up).
+    //   {} the files on disk | { files: { 'a.py': text } } unsaved text from the editor
+    case 'POST /api/scripts/check': {
+      if (!stand.checkScripts) return sendJson(res, 409, { ok: false, error: 'Scripts run on the cRIO drivers only' });
+      const files = body.files && typeof body.files === 'object' ? body.files : undefined;
+      const result = await stand.checkScripts({ files });
+      return sendJson(res, 200, { ok: true, ...result });
+    }
+
+    // A script parameter, within its declared limits, at any time: { name, value }
+    case 'POST /api/params': {
+      if (!stand.setParam) return sendJson(res, 409, withState({ ok: false, error: 'Parameters belong to scripts, which run on the cRIO drivers only' }));
+      const result = await stand.setParam(body.name, body.value, who);
+      return sendJson(res, result.ok ? 200 : 409, withState(result));
+    }
+
+    // A script rule on or off (disarmed only, the controller decides): { name, enabled }
+    case 'POST /api/rules/enable': {
+      if (!stand.ruleEnable) return sendJson(res, 409, withState({ ok: false, error: 'Rules belong to scripts, which run on the cRIO drivers only' }));
+      const result = await stand.ruleEnable(body.name, body.enabled, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
     case 'POST /api/sequence/stop': {
-      const result = stand.sequencer.stop(body.reason || 'Stopped by operator', who);
+      const result = await stand.sequencer.stop(body.reason || 'Stopped by operator', who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -556,7 +739,7 @@ async function handleApi(req, res, pathname, url) {
     //   { id: 'B2', state: 'open' } | { id: 'B2', toggle: true } | { id: 'R1', psi: 180 }
     case 'POST /api/sim/valve':
     case 'POST /api/sim/regulator': {
-      const result = stand.simCommand(body, who);
+      const result = await stand.simCommand(body, who);
       return sendJson(res, result.ok ? 200 : 409, withState(result));
     }
 
@@ -679,6 +862,12 @@ async function handleApi(req, res, pathname, url) {
         stand.log('command', `Channel wiring changed${hwChanged ? ` (${path.basename(hardwareStore.path)})` : ''}`, who);
         stand.safeAll(who);
       }
+      // The controller takes its wiring in the bundle, so a changed wiring file is
+      // a changed bundle: sent now, on the same rules (the controller refuses it
+      // while armed). A save that also changed stand.json has already synced.
+      if (hwChanged && hardwareStore.kind === 'crio' && stand.wiringChanged) {
+        try { await stand.wiringChanged(); } catch (err) { stand.log('error', `Wiring sync: ${err.message}`, who); }
+      }
       result.rewired = hwChanged || valvesRewired;
       // A save that moved only the wiring file changes nothing in stand.json,
       // so the reload above told every station "no changes". Their current
@@ -699,6 +888,10 @@ async function handleApi(req, res, pathname, url) {
             who);
         }
       }
+      // On a cRIO driver the save also goes to the controller, which may take
+      // it, refuse it, or hold it until the stand is disarmed or idle. Say which:
+      // "saved" is not "applied", and the Config page must not claim the second.
+      if (result.ok && stand.settleSync) result.controller = await stand.settleSync();
       return sendJson(res, result.ok ? 200 : 400, result);
     }
 
@@ -812,6 +1005,8 @@ async function shutdown(signal) {
   server.close();
   spectatorServer?.close();
   try { await stand.shutdown(); } catch (err) { console.error('  shutdown error:', err.message); }
+  // After the stand has said SAFE ALL to the controller: stop the child and the plant.
+  try { await crio?.close(); } catch (err) { console.error('  controller stop error:', err.message); }
   console.log('  Stopped.\n');
   process.exit(0);
 }

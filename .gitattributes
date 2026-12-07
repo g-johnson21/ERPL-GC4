@@ -1,0 +1,4 @@
+# Shell scripts and the settings file sourced by them run on Linux (the cRIO) and must keep LF endings
+# even in a Windows checkout with core.autocrlf=true.
+crio/deploy/*.sh text eol=lf
+crio/deploy/crio-deploy.conf text eol=lf

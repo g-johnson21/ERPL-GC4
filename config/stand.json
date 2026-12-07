@@ -29,7 +29,7 @@
     "pages": [
       {
         "id": "grid",
-        "label": "Control Grid",
+        "label": "Overview",
         "href": "/index.html",
         "icon": "grid"
       },
@@ -53,10 +53,27 @@
       }
     ],
     "tankLevel": {
-      "enabled": true,
+      "enabled": false,
       "heightIn": 48,
       "smoothingSeconds": 5
     },
+    "leakChecks": [
+      {
+        "label": "FUEL",
+        "name": "Fuel side leak check",
+        "sensor": "PT12"
+      },
+      {
+        "label": "LOX",
+        "name": "LOX side leak check",
+        "sensor": "PT2"
+      },
+      {
+        "label": "GN2 BUS",
+        "name": "Muscle bus leak check",
+        "sensor": "PT31"
+      }
+    ],
     "requireShiftToActuate": false
   },
   "telemetry": {
@@ -383,7 +400,7 @@
       "decimals": 0,
       "min": 0,
       "max": 10000,
-      "warnHigh": 6000,
+      "warnHigh": 6005,
       "dangerHigh": 6020,
       "calibration": {
         "slope": 1,
@@ -539,7 +556,7 @@
       "decimals": 0,
       "min": 0,
       "max": 10000,
-      "warnHigh": 6000,
+      "warnHigh": 6005,
       "dangerHigh": 6020,
       "calibration": {
         "slope": 1,
@@ -695,7 +712,7 @@
       "decimals": 1,
       "min": 0,
       "max": 500,
-      "warnHigh": 115,
+      "warnHigh": 116,
       "dangerHigh": 120,
       "calibration": {
         "slope": 1,
@@ -1856,7 +1873,7 @@
       },
       "pneu": {
         "label": "Pneumatic",
-        "color": "#22c55e",
+        "color": "#9aa5b1",
         "width": 3
       },
       "vent": {
@@ -3041,5 +3058,18 @@
     "enabled": true,
     "sound": true,
     "valves": []
-  }
+  },
+  "ops": [
+    "OP10",
+    "OP20",
+    "OP30",
+    "OP40",
+    "OP50",
+    "OP60",
+    "OP70",
+    "OP80",
+    "OP90",
+    "OP100",
+    "OP110"
+  ]
 }

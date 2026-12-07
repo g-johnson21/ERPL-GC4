@@ -59,6 +59,12 @@
         }
       }
     },
+    "ops": {
+      "type": "array",
+      "description": "The test day's operations, in order, as the Overview page's OP rail shows them. Edited from that rail. Default OP10..OP50.",
+      "maxItems": 60,
+      "items": { "type": "string", "minLength": 1, "maxLength": 24 }
+    },
     "ui": {
       "type": "object",
       "properties": {
@@ -156,6 +162,31 @@
               "type": "number",
               "minimum": 0,
               "description": "Time constant of the exponential filter on the level, in seconds. The level is a small difference between two large pressures, so it needs heavy smoothing to be readable; 0 disables it."
+            }
+          }
+        },
+        "leakChecks": {
+          "type": "array",
+          "description": "One-click leak-check presets on the Overview's Timers section. Each starts a stopwatch watching one PT. Station-local, commands nothing. A preset whose sensor is not in this config is hidden.",
+          "items": {
+            "type": "object",
+            "required": ["label", "sensor"],
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 12,
+                "description": "Button text, e.g. \"FUEL\"."
+              },
+              "name": {
+                "type": "string",
+                "description": "The timer's name. Defaults to \"Leak check — <sensor tag>\"."
+              },
+              "sensor": {
+                "type": "string",
+                "description": "Id of the pressure sensor to watch, e.g. \"PT12\"."
+              }
             }
           }
         },
@@ -290,6 +321,11 @@
           "group": {
             "type": "string",
             "description": "A valveGroups id."
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^(#[0-9A-Fa-f]{6}|series-[2-6])$",
+            "description": "The Overview's tag colour for this valve: #rrggbb or a preset (series-2..series-6). Unset: neutral."
           },
           "type": {
             "enum": [

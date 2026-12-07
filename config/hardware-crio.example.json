@@ -1,0 +1,347 @@
+{
+  "_comment": [
+    "Wiring for the cRIO controller (--driver=crio), Draco. Copy to config/hardware-crio.json",
+    "and fill it in; pass it with --hardware-config=config/hardware-crio.json. The Config >",
+    "Channels tab edits the `crio` section when GC runs with --driver=crio.",
+    "",
+    "MEASURED on the club's cRIO-9047 (NI Linux RT 11.6): the chassis is the DAQmx device cRIO1 and",
+    "the modules are Mod1..Mod7 with these product types and slots: Mod1 NI 9476, Mod2 NI 9205",
+    "(DSUB), Mod3 NI 9208, Mod4 NI 9208, Mod5 NI 9211, Mod6 NI 9211, Mod7 NI 9237 (DSUB). The",
+    "slots below are those. The controller finds each module by enumerating devices and matching",
+    "product type and slot.",
+    "",
+    "STILL A TEAM DECISION, so the role-to-slot assignment below is a PLACEHOLDER (assigned in the",
+    "natural order, not decided): which NI 9208 is `pt` (general) and which is `ptFast` (the fast",
+    "bang-bang one), and which NI 9211 is `tc1` and which `tc2`. Swap the two slots in either pair",
+    "once decided. Sensor channels and valve relay lines are still null: the controls box is not",
+    "assembled. A null is legal everywhere. The controller runs on whatever is assigned and says",
+    "what is not: a sensor with no channel reads invalid ('not assigned'), and a valve with no",
+    "relay line can NEVER be energized (the command is refused).",
+    "",
+    "Modules: one NI-9476 (relays), one NI-9205 (valve coil current across 100 mOhm shunts),",
+    "two NI-9208 (`pt`: general PTs; `ptFast`: the bang-bang PTs only, a couple of channels, so",
+    "it samples faster), two NI-9211 (thermocouples), one NI-9237 (load cells). Seven modules",
+    "need an 8-slot chassis. `slot` is 1-8 or null. The controller finds each module by product",
+    "type and uses the slot to tell two modules of one model apart (both NI-9208, both NI-9211),",
+    "so a slot is REQUIRED there once channels are assigned.",
+    "",
+    "sensors   id -> { module: <module id>, channel: <index on that module> } plus the metadata",
+    "          the existing hardware.json carries. PT: maxPsi, zeroMa. TC: type, offset.",
+    "          LC: slope + offset (lbf per V/V), or capacityLbf with ratedMvPerV from the cell's",
+    "          certificate; excitationV, bridgeOhms. Put the bang-bang PTs (bb-fuel: PT14, bb-ox:",
+    "          PT4 in stand.json) on the `ptFast` module. Channel numbers are the module's own",
+    "          (NI-9208 ai0-15, NI-9211 ai0-3, NI-9237 ai0-3).",
+    "valves    id -> { line: NI-9476 line 0-31 that switches the valve's relay,",
+    "          senseChannel: NI-9205 differential input measuring that coil's shunt,",
+    "          shuntOhms: default 0.1 }. Polarity (normally open) is stand.json's, not this file's.",
+    "          NI-9205 differential inputs are ai0-7 and ai16-23 (16 channels).",
+    "armLine / deadmanLine   NI-9476 lines for the ARM relay (powers every relay) and the",
+    "          dead-man toggle (ARCHITECTURE 6.3). Unique among all lines. With armLine null the",
+    "          controller REFUSES to arm.",
+    "",
+    "Metadata carried over from config/hardware.json (the cDAQ wiring) for each sensor: PT spans,",
+    "the load-cell slopes from the 2026-08-31 dead-weight test, TC types. They describe the",
+    "instruments, not the channels, but check each against what is actually installed. The LC",
+    "capacityLbf/ratedMvPerV are null because the slope is used; fill them in only if a cell is",
+    "recalibrated from its certificate."
+  ],
+  "_stand": "Which stand this wiring belongs to. Checked against meta.standName in the stand config at startup.",
+  "stand": "Draco",
+  "crio": {
+    "chassis": "cRIO1",
+    "_chassis": "DAQmx name of the chassis device. Measured: cRIO1. Module device names are NOT built from it: they come from enumeration (Mod1..Mod7).",
+    "modules": [
+      {
+        "id": "relays",
+        "role": "relays",
+        "product": "NI-9476",
+        "slot": 1
+      },
+      {
+        "id": "coilSense",
+        "role": "coilSense",
+        "product": "NI-9205",
+        "slot": 2,
+        "rangeV": 1.0,
+        "rateHz": 200,
+        "_rangeV": "+-1 V across 0.1 ohm reads up to 10 A. Choices: 0.2 (finer, rails at 2 A), 1, 5, 10."
+      },
+      {
+        "id": "pt",
+        "role": "pt",
+        "product": "NI-9208",
+        "slot": 3,
+        "rateHz": 100,
+        "_rateHz": "Per channel. Measured on the cRIO-9047 (Phase 0.5): an NI 9208 samples 500 S/s per card, SHARED across its channels, so 14 channels get 35.7 Hz each (500/14). A higher configured rate is clamped to what the card reports, with one note in the log, and the module runs at the clamped rate."
+      },
+      {
+        "id": "ptFast",
+        "role": "ptFast",
+        "product": "NI-9208",
+        "slot": 4,
+        "rateHz": 250,
+        "_rateHz": "Measured: 500 S/s per card shared across its channels, so 2 channels run at 250 Hz each. More than 2 channels on this card would be clamped to 500/N (3 channels: 166.7 Hz) with a note in the log."
+      },
+      {
+        "id": "tc1",
+        "role": "tc",
+        "product": "NI-9211",
+        "slot": 5
+      },
+      {
+        "id": "tc2",
+        "role": "tc",
+        "product": "NI-9211",
+        "slot": 6
+      },
+      {
+        "id": "lc",
+        "role": "lc",
+        "product": "NI-9237",
+        "slot": 7,
+        "rateHz": 1000,
+        "excitationV": 10.0,
+        "bridgeOhms": 350.0
+      }
+    ],
+    "sensors": {
+      "PT1": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 10000.0,
+        "zeroMa": 4.0
+      },
+      "PT2": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT4": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT21": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT22": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT5": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT11": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 10000.0,
+        "zeroMa": 4.0
+      },
+      "PT12": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT14": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT23": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT24": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT15": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "PT31": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 500.0,
+        "zeroMa": 4.0
+      },
+      "PT32": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 500.0,
+        "zeroMa": 4.0
+      },
+      "LC1": {
+        "module": null,
+        "channel": null,
+        "slope": -988633.33,
+        "offset": 0.0,
+        "capacityLbf": null,
+        "ratedMvPerV": null,
+        "excitationV": 10.0,
+        "bridgeOhms": 350.0
+      },
+      "PT0": {
+        "module": null,
+        "channel": null,
+        "maxPsi": 1500.0,
+        "zeroMa": 4.0
+      },
+      "LC2": {
+        "module": null,
+        "channel": null,
+        "slope": -990783.33,
+        "offset": 0.0,
+        "capacityLbf": null,
+        "ratedMvPerV": null,
+        "excitationV": 10.0,
+        "bridgeOhms": 350.0
+      },
+      "LC3": {
+        "module": null,
+        "channel": null,
+        "slope": -990798.33,
+        "offset": 0.0,
+        "capacityLbf": null,
+        "ratedMvPerV": null,
+        "excitationV": 10.0,
+        "bridgeOhms": 350.0
+      },
+      "LC4": {
+        "module": null,
+        "channel": null,
+        "slope": 148617.5,
+        "offset": -7.275,
+        "capacityLbf": null,
+        "ratedMvPerV": null,
+        "excitationV": 10.0,
+        "bridgeOhms": 350.0
+      },
+      "TC1": {
+        "module": null,
+        "channel": null,
+        "type": "K",
+        "offset": 0.0
+      },
+      "TC2": {
+        "module": null,
+        "channel": null,
+        "type": "K",
+        "offset": 0.0
+      },
+      "TC3": {
+        "module": null,
+        "channel": null,
+        "type": "K",
+        "offset": 0.0
+      },
+      "TC4": {
+        "module": null,
+        "channel": null,
+        "type": "K",
+        "offset": 0.0
+      },
+      "TC5": {
+        "module": null,
+        "channel": null,
+        "type": "K",
+        "offset": 0.0
+      },
+      "TC6": {
+        "module": null,
+        "channel": null,
+        "type": "K",
+        "offset": 0.0
+      },
+      "TC7": {
+        "module": null,
+        "channel": null,
+        "type": "K",
+        "offset": 0.0
+      },
+      "TC8": {
+        "module": null,
+        "channel": null,
+        "type": "K",
+        "offset": 0.0
+      }
+    },
+    "valves": {
+      "SV-LOXBB": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "SV-FBB": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "SV-LOXV": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "SV-FV": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "MV-LOX": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "MV-F": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "SV-FPURGE": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "SV-LOXPURGE": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "SV-LOX-FILL": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "SV-MBV": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      },
+      "SV-GOX-PURGE": {
+        "line": null,
+        "senseChannel": null,
+        "shuntOhms": 0.1
+      }
+    },
+    "armLine": null,
+    "deadmanLine": null
+  }
+}

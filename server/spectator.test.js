@@ -123,6 +123,9 @@ test('every mutating method is refused, whatever it is addressed to', async (t) 
     ['POST', '/api/sim/regulator'],
     ['POST', '/api/sequence/start'],
     ['POST', '/api/record/start'],
+    ['POST', '/api/ops'],
+    ['POST', '/api/ops/current'],
+    ['POST', '/api/tap'],
     ['PUT', '/api/config'],
     ['DELETE', '/api/config'],
     // Refused by method, before the path is even looked at — so a route that

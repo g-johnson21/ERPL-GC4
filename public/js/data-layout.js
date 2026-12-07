@@ -8,6 +8,10 @@
  *   card     the standard card: reading, rate, min/max, trend
  *   compact  one telemetry-style line: name, tag, small trend, reading
  *
+ * An item can be a COMBINED GRAPH: `{ id, with: [ids…] }` overlays the `with`
+ * channels on the same plot as `id`. Each counts as placed, and a combined
+ * graph is never drawn as a compact line (itemSize promotes it to a card).
+ *
  * The default arrangement is the old one exactly: one lane per sensor group,
  * one panel per lane, every channel a card. Everything else is the operator's.
  *
@@ -87,10 +91,14 @@ export function reconcile(saved, groups) {
       const seen = new Set();
       const items = [];
       for (const it of Array.isArray(p.items) ? p.items : []) {
-        const id = typeof it === 'string' ? it : it?.id;
-        if (!groupOf.has(id) || seen.has(id)) continue;
-        seen.add(id);
-        items.push(SIZES.includes(it?.size) ? { id, size: it.size } : { id });
+        // A combined graph keeps the channels still on the stand; its first
+        // survivor leads, and one left alone is a plain plot again.
+        const chans = [typeof it === 'string' ? it : it?.id, ...(Array.isArray(it?.with) ? it.with : [])]
+          .filter((id) => groupOf.has(id) && !seen.has(id));
+        const ids = [...new Set(chans)];
+        if (!ids.length) continue;
+        for (const id of ids) seen.add(id);
+        items.push({ id: ids[0], ...(SIZES.includes(it?.size) && { size: it.size }), ...(ids.length > 1 && { with: ids.slice(1) }) });
       }
       panels[pid] = {
         id: pid,
@@ -117,7 +125,7 @@ export function reconcile(saved, groups) {
   // Every channel somewhere. Unplaced ones go to their group's panel, in
   // config order relative to what is already there.
   const placed = new Set();
-  for (const p of Object.values(panels)) for (const it of p.items) placed.add(it.id);
+  for (const p of Object.values(panels)) for (const it of p.items) for (const id of itemChannels(it)) placed.add(id);
   for (const g of groups) {
     const home = panels[homeId(g.id)];
     for (const s of g.sensors) {
@@ -146,15 +154,21 @@ function locatePanel(layout, panelId) {
   return null;
 }
 
+/** Every channel an item draws: itself, then any combined with it. */
+export const itemChannels = (item) => [item.id, ...(item.with || [])];
+
 /** How many panels a channel appears in. */
 export function placements(layout, sensorId) {
   let n = 0;
-  for (const p of Object.values(layout.panels)) if (p.items.some((it) => it.id === sensorId)) n++;
+  for (const p of Object.values(layout.panels)) if (p.items.some((it) => itemChannels(it).includes(sensorId))) n++;
   return n;
 }
 
-/** The size a channel is drawn at in a panel. */
-export const itemSize = (panel, item) => item.size || panel.size;
+/** The size a channel is drawn at in a panel. A combined graph needs a plot, so never a line. */
+export const itemSize = (panel, item) => {
+  const size = item.size || panel.size;
+  return size === 'compact' && item.with?.length ? 'card' : size;
+};
 
 /**
  * Move (or, with `copy`, duplicate) a channel to `toPanel` before the item at
@@ -179,6 +193,54 @@ export function moveItem(layout, groups, { sensorId, fromPanel, toPanel, beforeI
   if (!copy && src && src !== dst && moved.size === dst.size) delete moved.size;
   const at = beforeId == null ? -1 : dst.items.findIndex((it) => it.id === beforeId);
   dst.items.splice(at < 0 ? dst.items.length : at, 0, moved);
+  return reconcile(next, groups);
+}
+
+/**
+ * Combine: overlay a channel's item (with anything already combined into it)
+ * on the graph led by `targetId` in `toPanel`. Without `copy` it leaves
+ * `fromPanel`; `fromPanel` null adds a bare channel (the keyboard path). The
+ * channels merged in are taken out of any other item in the target panel, so
+ * a panel never shows a channel twice.
+ */
+export function mergeItem(layout, groups, { sensorId, fromPanel = null, toPanel, targetId, copy = false }) {
+  if (sensorId === targetId) return layout;
+  const next = clone(layout);
+  const src = fromPanel ? next.panels[fromPanel] : null;
+  const dst = next.panels[toPanel];
+  const target = dst?.items.find((it) => it.id === targetId);
+  if (!target) return layout;
+  const srcIdx = src ? src.items.findIndex((it) => it.id === sensorId) : -1;
+  const moving = srcIdx >= 0 ? itemChannels(src.items[srcIdx]) : [sensorId];
+  if (srcIdx >= 0 && (!copy || src === dst)) src.items.splice(srcIdx, 1);
+  const merged = new Set(moving);
+  merged.delete(targetId);
+  dst.items = dst.items.flatMap((it) => {
+    if (it === target) return [it];
+    const left = itemChannels(it).filter((id) => !merged.has(id));
+    if (!left.length) return [];
+    return [{ id: left[0], ...(it.size && { size: it.size }), ...(left.length > 1 && { with: left.slice(1) }) }];
+  });
+  target.with = [...new Set([...(target.with || []), ...merged])];
+  return reconcile(next, groups);
+}
+
+/**
+ * Split a combined graph: `sensorId` out into its own plot just after it, or
+ * with no `sensorId`, every channel into a plot of its own.
+ */
+export function splitItem(layout, groups, panelId, itemId, sensorId = null) {
+  const next = clone(layout);
+  const p = next.panels[panelId];
+  const i = p ? p.items.findIndex((it) => it.id === itemId) : -1;
+  if (i < 0 || !p.items[i].with?.length) return layout;
+  const it = p.items[i];
+  const chans = itemChannels(it);
+  if (sensorId != null && !chans.includes(sensorId)) return layout;
+  const keep = sensorId == null ? [chans[0]] : chans.filter((id) => id !== sensorId);
+  const out = sensorId == null ? chans.slice(1) : [sensorId];
+  const size = it.size ? { size: it.size } : {};
+  p.items.splice(i, 1, { id: keep[0], ...size, ...(keep.length > 1 && { with: keep.slice(1) }) }, ...out.map((id) => ({ id, ...size })));
   return reconcile(next, groups);
 }
 
@@ -420,7 +482,72 @@ export function reconcilePresets(saved, groups, legacy = null) {
   }
   if (!list.length) list.push({ id: 'a', name: 'Default', layout: reconcile(legacy, groups) });
   const active = list.some((p) => p.id === saved?.active) ? saved.active : list[0].id;
-  return { v: 1, active, list };
+  const ids = new Set(groups.flatMap((g) => g.sensors.map((s) => s.id)));
+  const colors = {};
+  for (const [id, c] of Object.entries(saved?.colors && typeof saved.colors === 'object' ? saved.colors : {})) {
+    const clean = cleanColor(c);
+    if (ids.has(id) && clean) colors[id] = clean;
+  }
+  const customColors = [...new Set((Array.isArray(saved?.customColors) ? saved.customColors : [])
+    .map(cleanColor).filter((c) => c?.startsWith('#')))].slice(0, MAX_CUSTOM_COLORS);
+  return { v: 1, active, list, colors, customColors };
+}
+
+// ----------------------------------------------------------- line colours --
+//
+// A channel's trace colour, shared by every preset and every place it is drawn
+// (a copy in a Watch panel matches its original). Kept beside the presets:
+//
+//   colors: { PT4: 'series-3', TC2: '#ff00aa' }   // absent: --trace
+//   customColors: ['#ff00aa', …]                    // offered as extra swatches
+//
+// A preset is stored as its token name, not its value, so it follows the theme.
+
+export const COLOR_PRESETS = ['series-2', 'series-3', 'series-4', 'series-5', 'series-6'];
+export const MAX_CUSTOM_COLORS = 8;
+
+/**
+ * Colours for the lines of one combined graph, in `ids` order: the stored
+ * choice where there is one (an explicit choice always wins, even a repeat),
+ * otherwise the first series colour no other line in the graph has, so a new
+ * combined graph is never ambiguous. null means the default --trace, which is
+ * --series-1.
+ */
+export function graphColors(ids, colors = {}) {
+  const pool = ['series-1', ...COLOR_PRESETS];
+  const used = new Set(ids.map((id) => colors[id]).filter(Boolean));
+  return ids.map((id, i) => {
+    if (colors[id]) return colors[id];
+    const c = pool.find((x) => !used.has(x)) || pool[i % pool.length];
+    used.add(c);
+    return c === 'series-1' ? null : c;
+  });
+}
+
+/** A storable colour: a preset token name or #rrggbb (lowercased), else null. */
+export function cleanColor(c) {
+  if (typeof c !== 'string') return null;
+  if (COLOR_PRESETS.includes(c)) return c;
+  return /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null;
+}
+
+/** A stored colour as CSS: a preset becomes its token, a hex stays as is, nothing is `fallback`. */
+export function colorCss(c, fallback) {
+  const clean = cleanColor(c);
+  return !clean ? fallback : clean.startsWith('#') ? clean : `var(--${clean})`;
+}
+
+/**
+ * Set (or, with null / 'default' / anything unusable, clear) one channel's
+ * colour. A custom hex goes to the front of the remembered swatches.
+ */
+export function setChannelColor(presets, sensorId, color) {
+  const clean = cleanColor(color);
+  const colors = { ...presets.colors };
+  if (clean) colors[sensorId] = clean; else delete colors[sensorId];
+  let customColors = presets.customColors || [];
+  if (clean?.startsWith('#')) customColors = [clean, ...customColors.filter((c) => c !== clean)].slice(0, MAX_CUSTOM_COLORS);
+  return { ...presets, colors, customColors };
 }
 
 export const activePreset = (presets) => presets.list.find((p) => p.id === presets.active) || presets.list[0];

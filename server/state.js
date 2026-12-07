@@ -80,7 +80,7 @@ export class StandController extends EventEmitter {
       // alert bound mid-test should not put config traffic on the link to a
       // board that is regulating.
       const boardUntouched = changed.length > 0 &&
-        changed.every((k) => ['autosequences', '$schema', 'alertBounds', 'alerts'].includes(k));
+        changed.every((k) => ['autosequences', '$schema', 'alertBounds', 'alerts', 'ops'].includes(k));
       if (!boardUntouched) this.bangbang.pushAll('reload');
       this.log('info',
         changed.length
@@ -887,7 +887,7 @@ function driverStatus(driver) {
 }
 
 /** 'ok' | 'warn' | 'danger' | 'stale' */
-function sensorStatus(sensor, value) {
+export function sensorStatus(sensor, value) {
   if (!Number.isFinite(value)) return 'stale';
   if (sensor.dangerHigh != null && value >= sensor.dangerHigh) return 'danger';
   if (sensor.dangerLow != null && value <= sensor.dangerLow) return 'danger';
@@ -896,7 +896,7 @@ function sensorStatus(sensor, value) {
   return 'ok';
 }
 
-class RingBuffer {
+export class RingBuffer {
   constructor(capacity) {
     this.capacity = capacity;
     this.times = new Float64Array(capacity);

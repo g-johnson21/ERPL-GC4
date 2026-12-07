@@ -166,6 +166,46 @@ export function hasNiSpan(src) {
 }
 
 /**
+ * Load cells on the NI-9237. The sidecar turns the bridge's V/V into lbf
+ * itself, from `nidaq.cards.lc.channelMeta[i]`, and refuses to report a
+ * channel it has no calibration for ('unconfigured') -- so a load cell with
+ * nothing here never shows a reading. Calibration comes from the cell's
+ * certificate: rated capacity (lbf) and rated output (mV/V) at that load, or
+ * a direct slope in lbf per V/V. Never defaulted: a guessed mV/V is a thrust
+ * number that is wrong by a constant factor and looks plausible.
+ */
+export function isNiLoadCell(src) {
+  return src?.device === 'nidaq' && parseKey(src.key)?.card === 'lc';
+}
+
+/** The load cell's calibration: { capacityLbf, ratedMvPerV, slope, offset } or null. */
+export function lcCal(hw, sensorId) {
+  const src = sourceOf(hw, sensorId);
+  if (!isNiLoadCell(src)) return null;
+  return hw.nidaq.cards.lc?.channelMeta?.[String(parseKey(src.key).index)] ?? {};
+}
+
+/** Set fields of a load cell's calibration; undefined/null removes a field. */
+export function setLcCal(hw, sensorId, patch) {
+  const src = sourceOf(hw, sensorId);
+  if (!isNiLoadCell(src) || !hw.nidaq.cards.lc) return;
+  const meta = (hw.nidaq.cards.lc.channelMeta ??= {});
+  const index = String(parseKey(src.key).index);
+  const next = { ...(meta[index] || {}) };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined || v === null || v === '') delete next[k]; else next[k] = v;
+  }
+  if (Object.keys(next).length) meta[index] = next; else delete meta[index];
+}
+
+/** Whether the sidecar can turn this load cell's reading into lbf. */
+export function lcCalibrated(meta) {
+  if (!meta) return false;
+  if (Number.isFinite(meta.slope)) return true;
+  return Number(meta.capacityLbf) > 0 && Number(meta.ratedMvPerV) > 0;
+}
+
+/**
  * Wire a sensor to an input, or unwire it (`src` null).
  *
  * Anything already on that input is unwired — the form shows who it was so the
@@ -324,6 +364,21 @@ export function validateWiring(hw, cfg) {
   for (const [index, meta] of Object.entries(hw.nidaq?.cards?.pt?.channelMeta || {})) {
     if (meta?.maxPsi != null && !(Number(meta.maxPsi) > 0)) {
       errors.push(`nidaq PT ${index}: maxPsi must be a positive number`);
+    }
+  }
+  for (const [index, meta] of Object.entries(hw.nidaq?.cards?.lc?.channelMeta || {})) {
+    if (meta?.capacityLbf != null && !(Number(meta.capacityLbf) > 0)) {
+      errors.push(`nidaq LC ${index}: capacityLbf must be a positive number`);
+    }
+    if (meta?.ratedMvPerV != null && !(Number(meta.ratedMvPerV) > 0)) {
+      errors.push(`nidaq LC ${index}: ratedMvPerV must be a positive number`);
+    }
+    // The sidecar would fall back to 3.0 mV/V; refuse rather than guess.
+    if (meta?.capacityLbf != null && meta?.ratedMvPerV == null && meta?.slope == null) {
+      errors.push(`nidaq LC ${index}: give ratedMvPerV with capacityLbf (from the load cell's certificate)`);
+    }
+    if (meta?.slope != null && !Number.isFinite(Number(meta.slope))) {
+      errors.push(`nidaq LC ${index}: slope must be a number`);
     }
   }
 

@@ -9,6 +9,7 @@
  */
 import { toast } from './util.js';
 import { MAX_WINDOW_S } from './spark.js';
+import { mergeSequences } from './scripts-model.js';
 
 class Bus {
   constructor() {
@@ -61,7 +62,6 @@ class Bus {
     // for a frame or two, which is exactly how an operator learns to ignore a
     // red chip that means something.
     this.connected = true;
-    this.applyAccent();
     this.connect();
     this.emit('config', this.config);
     this.emit('state', this.state);
@@ -77,14 +77,6 @@ class Bus {
    * controls whose only possible outcome is a rejection.
    */
   get spectator() { return this.config?.ui?.spectator === true; }
-
-  applyAccent() {
-    const accent = this.config?.ui?.accent;
-    if (accent) {
-      document.documentElement.style.setProperty('--accent', accent);
-      document.documentElement.style.setProperty('--accent-ink', contrastInk(accent));
-    }
-  }
 
   connect() {
     if (this.source) this.source.close();
@@ -114,6 +106,9 @@ class Bus {
       this.emit('log', entry);
     });
 
+    // Raw PANDA serial lines while the Overview's tap is on (operator stations only).
+    source.addEventListener('tap', (e) => this.emit('tap', JSON.parse(e.data)));
+
     source.addEventListener('config', async (e) => {
       // What moved, as the server computed it. An older server, or anything
       // that cannot say, is treated as structural: the safe answer to "can
@@ -124,7 +119,6 @@ class Bus {
       const changed = Array.isArray(note.changed) ? note.changed : [];
 
       this.config = await fetch('/api/config').then((r) => r.json());
-      this.applyAccent();
       this.emit('config', this.config);
 
       // Autosequences alone are taken in place: the listeners above have
@@ -137,7 +131,7 @@ class Bus {
       // updated" tells the operator something happened that did not.
       if (inPlace) {
         const what = changed
-          .map((k) => ({ autosequences: 'Autosequences', alertBounds: 'Alert bounds', alerts: 'Alert settings' })[k])
+          .map((k) => ({ autosequences: 'Autosequences', alertBounds: 'Alert bounds', alerts: 'Alert settings', ops: 'OP list' })[k])
           .filter(Boolean);
         toast(what.length ? `${what.join(' and ')} updated` : 'Configuration saved — no changes',
           'info', 2500);
@@ -308,6 +302,18 @@ class Bus {
   startSequence(id) { return this.post('/api/sequence/start', { id }); }
   stopSequence() { return this.post('/api/sequence/stop'); }
   /**
+   * Answer a hold point with the token of the hold the screen was showing. The
+   * controller refuses a token that is not the CURRENT hold's, so a click on a
+   * button that outlived its hold releases nothing.
+   */
+  proceedSequence(token) { return this.post('/api/sequence/proceed', { token }); }
+  /** A script parameter, within its declared limits. */
+  setParam(name, value) { return this.post('/api/params', { name, value }); }
+  /** A script rule or @when on or off (disarmed only; the controller decides). */
+  setRuleEnabled(name, enabled) { return this.post('/api/rules/enable', { name, enabled }); }
+  /** The sequences an operator can start: config autosequences plus script sequences the controller reports. */
+  sequences() { return mergeSequences(this.config?.autosequences, this.state?.scriptSequences); }
+  /**
    * Simulator-only controls: the hand valves and regulators a person at the
    * pad would turn. `sim` is null on hardware, and every screen that offers
    * these checks it first.
@@ -316,6 +322,9 @@ class Bus {
   simToggleValve(id) { return this.post('/api/sim/valve', { id, toggle: true }); }
   simSetValve(id, state) { return this.post('/api/sim/valve', { id, state }); }
   simSetRegulator(id, psi) { return this.post('/api/sim/regulator', { id, psi }); }
+  setCurrentOp(index) { return this.post('/api/ops/current', { index }); }
+  setOps(ops, current) { return this.post('/api/ops', { ops, current }); }
+  setTap(enabled) { return this.post('/api/tap', { enabled }); }
   startRecording(name) { return this.post('/api/record/start', { name }); }
   stopRecording() { return this.post('/api/record/stop'); }
   listRecordings() { return fetch('/api/record/list').then((r) => r.json()); }
@@ -452,6 +461,9 @@ class Bus {
 
   valveState(id) { return this.state?.valves?.[id]?.state ?? 'closed'; }
 
+  /** The valve's controller is not connected: `valveState` is the last state it reported, not a current one (cRIO drivers). */
+  valveUnknown(id) { return Boolean(this.state?.valves?.[id]?.unknown); }
+
   /**
    * The bang-bang controller driving this valve right now, or null.
    *
@@ -543,6 +555,13 @@ class Bus {
     // command source on a solenoid the board is pulsing.
     const owner = this.valveOwner(valveId);
     if (owner) return { ok: false, reason: `Driven by bang-bang (${owner.name}) — disable it to command by hand`, bb: true };
+    // Where ARM is a relay that powers every valve channel (the cRIO drivers
+    // say so in the snapshot), no coil can be energized disarmed: opening a
+    // normally-closed valve or closing a normally-open one is refused whatever
+    // its requiresArm says, even toward a safe state.
+    if (this.state.armPower && !this.state.armed && toState === (valve.normallyOpen ? 'closed' : 'open')) {
+      return { ok: false, reason: 'Disarmed: valve power is off' };
+    }
     if (toState === valve.safeState) return { ok: true };
     if (this.state.abort.active) return { ok: false, reason: 'Stand is in ABORT' };
     if (this.config.safety.requireArmToActuate && valve.requiresArm && !this.state.armed) {
@@ -575,15 +594,6 @@ function tagSlot(members, id) {
 function tagNumber(id) {
   const m = /^([A-Za-z]+)(\d+)$/.exec(id || '');
   return m ? { prefix: m[1].toUpperCase(), n: Number(m[2]) } : null;
-}
-
-function contrastInk(hex) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return '#ffffff';
-  const n = parseInt(m[1], 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  // Perceived luminance — dark ink on light accents, white on dark ones.
-  return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#10151c' : '#ffffff';
 }
 
 export const bus = new Bus();

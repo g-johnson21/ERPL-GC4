@@ -39,49 +39,19 @@ export function svgText(text, attrs = {}) {
 // ------------------------------------------------------------ primitives --
 
 /**
- * Shared paint for the vessels, appended once to the drawing's <defs> by
- * page-pid.js. The vessels are drawn as a soft hologram -- an x-ray of the
- * hardware rather than a render of its paint:
- *
- *   pid-shade-v / -h  rim light: bright at the silhouette, clear through the
- *                     middle, the way a translucent cylinder catches light at
- *                     its edges. -v for an upright vessel, -h for one lying down.
- *   pid-shade-dome    a faint, broad highlight toward the upper left
- *   pid-scan          fine horizontal scanlines, the lightest "display" cue
- *   pid-glow          a soft bloom for the outlines
- *
- * The rim colour is `--holo-rim`, a stop colour set from CSS, so the same
- * defs read as pale light on the dark theme and graphite on the light one.
- * Nothing here is blue: a tank's only colour is the liquid inside it.
+ * Shared paint, appended once to the drawing's <defs> by page-pid.js: the
+ * combustion core and the exhaust plume. Both are invisible at rest and fade
+ * in only while the chamber makes pressure. Stop colours come from CSS
+ * (`.pid-flame-*`), so they follow the theme tokens.
  */
 export function symbolDefs() {
-  const rim = [
-    [0, 0.34], [0.07, 0.16], [0.2, 0.05], [0.34, 0.07], [0.42, 0.02],
-    [0.62, 0], [0.82, 0.05], [0.93, 0.14], [1, 0.3],
-  ];
-  const linear = (id, x2, y2) => svgEl('linearGradient', { id, x1: 0, y1: 0, x2, y2 },
-    rim.map(([o, a]) => svgEl('stop', { offset: o, class: 'holo-stop', 'stop-opacity': a })));
-  const scan = svgEl('pattern', { id: 'pid-scan', width: 4, height: 3, patternUnits: 'userSpaceOnUse' },
-    svgEl('rect', { x: 0, y: 0, width: 4, height: 1, class: 'holo-scan' }));
-  const glow = svgEl('filter', { id: 'pid-glow', x: '-10%', y: '-10%', width: '120%', height: '120%' },
-    svgEl('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: 1.6, result: 'blur' }),
-    svgEl('feMerge', {},
-      svgEl('feMergeNode', { in: 'blur' }),
-      svgEl('feMergeNode', { in: 'SourceGraphic' })));
+  const stops = (spec) => spec.map(([offset, cls, a]) =>
+    svgEl('stop', { offset, class: cls, 'stop-opacity': a }));
   return [
-    linear('pid-shade-v', 1, 0),
-    linear('pid-shade-h', 0, 1),
-    svgEl('radialGradient', { id: 'pid-shade-dome', cx: 0.3, cy: 0.18, r: 0.75 },
-      svgEl('stop', { offset: 0, class: 'holo-stop', 'stop-opacity': 0.14 }),
-      svgEl('stop', { offset: 1, class: 'holo-stop', 'stop-opacity': 0 })),
-    // The warm core of the combustion chamber, after the combustor cans in
-    // the reference render. Faint at rest; it is decoration, not a reading.
     svgEl('radialGradient', { id: 'pid-hot', cx: 0.5, cy: 0.45, r: 0.6 },
-      svgEl('stop', { offset: 0, 'stop-color': '#fb923c', 'stop-opacity': 0.34 }),
-      svgEl('stop', { offset: 0.6, 'stop-color': '#f97316', 'stop-opacity': 0.12 }),
-      svgEl('stop', { offset: 1, 'stop-color': '#f97316', 'stop-opacity': 0 })),
-    scan,
-    glow,
+      stops([[0, 'pid-flame-a', 0.34], [0.6, 'pid-flame-b', 0.12], [1, 'pid-flame-b', 0]])),
+    svgEl('linearGradient', { id: 'plume-gradient', x1: 0, y1: 0, x2: 0, y2: 1 },
+      stops([[0, 'pid-flame-a', 0.9], [0.4, 'pid-flame-a', 0.6], [1, 'pid-flame-b', 0]])),
   ];
 }
 
@@ -97,77 +67,50 @@ function lyingBody(hw, hh, cap) {
           L${-hw + cap},${hh} A${cap},${hh} 0 0 1 ${-hw + cap},${-hh} Z`;
 }
 
-/**
- * A girth seam, where a head is welded to the barrel, seen from slightly
- * above. The front half is a solid line; the back half -- which a solid
- * tank would hide -- is drawn as a faint dashed hidden line, the x-ray cue
- * that makes the shell read as something you are looking into.
- */
-function seam(hw, y, ry, cls = 'sym-seam') {
-  const front = svgEl('path', { d: `M${-hw},${y} A${hw},${ry} 0 0 0 ${hw},${y}`, class: cls });
-  if (cls !== 'sym-seam') return front;
-  return svgEl('g', {},
-    svgEl('path', { d: `M${-hw},${y} A${hw},${ry} 0 0 1 ${hw},${y}`, class: 'sym-hidden' }),
-    front);
-}
-
-/** A port boss: the short machined stub a line is welded onto. */
-function boss(x, y, w = 12, h = 6) {
-  return svgEl('rect', { x: x - w / 2, y, width: w, height: h, class: 'sym-metal' });
+/** A port boss: the short stub a line is welded onto. */
+function boss(x, y, w = 10, h = 5) {
+  return svgEl('rect', { x: x - w / 2, y, width: w, height: h, class: 'sym-fill' });
 }
 
 /**
- * A vessel shell, back to front: a translucent body, whatever is inside it
- * (liquid, internals), the inner wall of the shell, scanlines, the rim light,
- * then the glowing outline.
+ * A vessel: a plain body, whatever state is drawn inside it (the liquid),
+ * then the outline on top so the liquid never covers the wall. No internals,
+ * seams or shading -- the only thing inside a tank is what it holds.
  */
-function shell(d, shade, inner = [], liner = null) {
+function shell(d, inner = []) {
   return [
-    svgEl('path', { d, class: 'sym-vessel' }),
+    svgEl('path', { d, class: 'sym-body' }),
     ...inner,
-    liner ? svgEl('path', { d: liner, class: 'sym-liner' }) : null,
-    svgEl('path', { d, class: 'sym-scan', fill: 'url(#pid-scan)' }),
-    svgEl('path', { d, class: 'sym-shade', fill: `url(#${shade})` }),
-    svgEl('path', { d, class: 'sym-vessel-stroke' }),
-  ].filter(Boolean);
+    svgEl('path', { d, class: 'sym-outline' }),
+  ];
 }
 
 /** The classic two-triangle valve body ("bowtie"). */
-function bowtie(w = 40, h = 24, cls = 'sym-body') {
+function bowtie(w = 40, h = 24) {
   const hw = w / 2, hh = h / 2;
-  return svgEl('g', { class: cls },
+  return svgEl('g', {},
     svgEl('path', { d: `M${-hw},${-hh} L${-hw},${hh} L0,0 Z`, class: 'sym-fill' }),
     svgEl('path', { d: `M${hw},${-hh} L${hw},${hh} L0,0 Z`, class: 'sym-fill' })
   );
 }
 
-function stem(toY = -16) {
-  return svgEl('line', { x1: 0, y1: 0, x2: 0, y2: toY, class: 'sym-line' });
+function stem(toY = -16, fromY = 0) {
+  return svgEl('line', { x1: 0, y1: fromY, x2: 0, y2: toY, class: 'sym-line' });
 }
 
-/**
- * Solenoid operator: a square coil can with its winding drawn in, rather
- * than a rounded box with a letter in it. The S survives, small, because it
- * is still the ISA mark an operator reading the drawing expects.
- */
+/** Solenoid operator: a small square coil can on the stem. */
 function solenoidCan() {
-  return svgEl('g', {},
-    svgEl('rect', { x: -10, y: -30, width: 20, height: 14, class: 'sym-fill' }),
-    svgEl('path', { d: 'M-6,-27 L-6,-19 M-2,-27 L-2,-19 M2,-27 L2,-19 M6,-27 L6,-19', class: 'sym-winding' }),
-  );
+  return svgEl('rect', { x: -6, y: -26, width: 12, height: 10, class: 'sym-op' });
 }
 
 /** Pneumatic operator: the ISA diaphragm dome, spring side down. */
 function diaphragm() {
-  return svgEl('g', {},
-    svgEl('path', { d: 'M-13,-16 A13,11 0 0 1 13,-16 Z', class: 'sym-fill' }),
-    svgEl('line', { x1: -13, y1: -16, x2: 13, y2: -16, class: 'sym-line' })
-  );
+  return svgEl('path', { d: 'M-12,-16 A12,10 0 0 1 12,-16 Z', class: 'sym-op' });
 }
 
-/** Pneumatic actuator: a plain box on the stem, no winding. */
+/** Pneumatic (rack-and-pinion) actuator: a flat box on the stem. */
 function actuatorBox() {
-  return svgEl('rect', { x: -13, y: -28, width: 26, height: 12, class: 'sym-fill' });
+  return svgEl('rect', { x: -10, y: -23, width: 20, height: 7, class: 'sym-op' });
 }
 
 // -------------------------------------------------------------- symbols --
@@ -186,8 +129,8 @@ const SYMBOLS = {
    */
   'valve-ball': () => svgEl('g', {},
     bowtie(),
-    svgEl('circle', { cx: 0, cy: 0, r: 5, class: 'sym-ball' }),
-    stem(-16),
+    svgEl('circle', { cx: 0, cy: 0, r: 4, class: 'sym-op' }),
+    stem(-16, -4),   // from the ball's edge, so the shaft never crosses it
     actuatorBox(),
   ),
 
@@ -195,22 +138,21 @@ const SYMBOLS = {
   'valve-manual': () => svgEl('g', {},
     bowtie(),
     stem(-18),
-    svgEl('line', { x1: -11, y1: -18, x2: 11, y2: -18, class: 'sym-line' })
+    svgEl('line', { x1: -9, y1: -18, x2: 9, y2: -18, class: 'sym-line' })
   ),
 
   /** Motorized valve. */
   'valve-motor': () => svgEl('g', {},
     bowtie(),
     stem(-14),
-    svgEl('circle', { cx: 0, cy: -23, r: 9, class: 'sym-fill' }),
-    svgEl('text', { x: 0, y: -20, class: 'sym-glyph' }, document.createTextNode('M'))
+    svgEl('circle', { cx: 0, cy: -21, r: 7, class: 'sym-op' }),
+    svgEl('text', { x: 0, y: -18, class: 'sym-glyph' }, document.createTextNode('M'))
   ),
 
   /** Igniter: a spark gap between two electrodes, in line art. */
   'valve-igniter': () => svgEl('g', {},
-    svgEl('circle', { cx: 0, cy: 0, r: 14, class: 'sym-fill' }),
-    svgEl('path', { d: 'M-14,0 L-6,0 M6,0 L14,0', class: 'sym-line' }),
-    svgEl('path', { d: 'M-5,-5 L-1,1 L1,-2 L5,5', class: 'sym-spark' })
+    svgEl('circle', { cx: 0, cy: 0, r: 12, class: 'sym-fill' }),
+    svgEl('path', { d: 'M-12,0 L-5,0 M5,0 L12,0 M-4,-4 L-1,1 L1,-1 L4,4', class: 'sym-spark' })
   ),
 
   /**
@@ -225,9 +167,8 @@ const SYMBOLS = {
   /** Pressure relief valve: small bowtie with a spring on the stem. */
   'relief-valve': () => svgEl('g', {},
     bowtie(24, 14),
-    svgEl('line', { x1: 0, y1: 0, x2: 0, y2: -9, class: 'sym-line' }),
-    svgEl('path', { d: 'M0,-9 L-4,-11.5 L4,-15 L-4,-18.5 L4,-22 L0,-24.5', class: 'sym-line-thin' }),
-    svgEl('line', { x1: -6, y1: -25, x2: 6, y2: -25, class: 'sym-line' })
+    svgEl('path', { d: 'M0,0 L0,-9 L-4,-11.5 L4,-16 L-4,-20.5 L0,-23', class: 'sym-line' }),
+    svgEl('line', { x1: -6, y1: -23, x2: 6, y2: -23, class: 'sym-line' })
   ),
 
   /** Pressure regulator: bowtie with a diaphragm dome on the stem. */
@@ -235,8 +176,6 @@ const SYMBOLS = {
     bowtie(),
     stem(-16),
     diaphragm(),
-    // The adjusting spring's arrow: this one is set by hand.
-    svgEl('path', { d: 'M-16,-4 L16,-30 M16,-30 L10,-29 M16,-30 L14.5,-24', class: 'sym-line-thin' })
   ),
 
   /** Filter: the ISA diamond with the element drawn as a dashed line. */
@@ -302,86 +241,69 @@ const SYMBOLS = {
   /** Hatched structural mount. */
   'thrust-mount': (c) => {
     const w = c.w ?? 130, hw = w / 2;
-    const g = svgEl('g', {}, svgEl('rect', { x: -hw, y: -7, width: w, height: 14, class: 'sym-fill-strong' }));
+    const g = svgEl('g', {}, svgEl('rect', { x: -hw, y: -7, width: w, height: 14, class: 'sym-fill' }));
     for (let x = -hw + 5; x < hw; x += 11) {
-      g.append(svgEl('line', { x1: x, y1: 7, x2: x + 8, y2: -7, class: 'sym-line-thin' }));
+      g.append(svgEl('line', { x1: x, y1: 7, x2: x + 8, y2: -7, class: 'sym-hatch' }));
     }
     return g;
   },
 
   /**
-   * Run tank. Upright, it is the stand's 1700 psi propellant tank: a barrel
-   * with 2:1 elliptical heads, girth seams where they are welded on, a boss
-   * top and bottom for the press and outlet lines, and two frame straps. The
-   * liquid is a solid block of the fluid's colour with its free surface drawn
-   * as an ellipse, so the level reads as a volume, not a bar.
+   * Run tank. Upright, it is the stand's propellant tank: a barrel with 2:1
+   * elliptical heads and a port boss top and bottom for the press and outlet
+   * lines. The liquid fills it from the bottom in the fluid's colour, with its
+   * free surface drawn as one line, so the level is the first thing read.
    *
-   * Wider than tall, it lies on its side on two saddles -- the surge tank --
-   * with the same shading turned through ninety degrees.
+   * Wider than tall, it lies on its side on two saddles -- the surge tank.
    */
   tank: (c) => {
     const w = c.w ?? 130, h = c.h ?? 220;
     const hw = w / 2, hh = h / 2;
     const clip = svgEl('clipPath', { id: `clip-${c.id}` });
-    const fluid = `fill: var(--fluid-${c.fluid || 'n2'})`;
+    const inside = { 'clip-path': `url(#clip-${c.id})` };
+    const liquid = [
+      svgEl('rect', { id: `level-${c.id}`, x: -hw, y: hh, width: w, height: 0, class: 'sym-level', ...inside }),
+      // The free surface. Moved with the level by page-pid.js.
+      svgEl('line', { id: `surface-${c.id}`, x1: -hw, x2: hw, y1: hh, y2: hh, class: 'sym-surface', ...inside, display: 'none' }),
+    ];
+    const g = svgEl('g', { style: `--fluid: var(--fluid-${c.fluid || 'n2'})` }, clip);
 
     if (w > h) {
       const cap = Math.min(hh * 0.6, hw * 0.3);
       const d = lyingBody(hw, hh, cap);
       clip.append(svgEl('path', { d }));
-      return svgEl('g', {},
-        clip,
+      const saddle = (x) => svgEl('path', { d: `M${x - 9},${hh + 5} L${x - 6},${hh - 4} L${x + 6},${hh - 4} L${x + 9},${hh + 5} Z`, class: 'sym-fill' });
+      g.append(
         // Saddles first, so the shell sits in them.
-        svgEl('path', { d: `M${-hw * 0.55 - 9},${hh + 5} L${-hw * 0.55 - 6},${hh - 6} L${-hw * 0.55 + 6},${hh - 6} L${-hw * 0.55 + 9},${hh + 5} Z`, class: 'sym-metal' }),
-        svgEl('path', { d: `M${hw * 0.55 - 9},${hh + 5} L${hw * 0.55 - 6},${hh - 6} L${hw * 0.55 + 6},${hh - 6} L${hw * 0.55 + 9},${hh + 5} Z`, class: 'sym-metal' }),
-        ...shell(d, 'pid-shade-h', [
-          svgEl('rect', { id: `level-${c.id}`, x: -hw, y: hh, width: w, height: 0, class: 'sym-level', 'clip-path': `url(#clip-${c.id})`, style: fluid }),
-        ], lyingBody(hw - 3, hh - 3, cap - 2)),
-        // Head seams, seen end-on as half-ellipses.
-        svgEl('path', { d: `M${-hw + cap},${-hh} A${cap * 0.35},${hh} 0 0 1 ${-hw + cap},${hh}`, class: 'sym-seam' }),
-        svgEl('path', { d: `M${hw - cap},${-hh} A${cap * 0.35},${hh} 0 0 1 ${hw - cap},${hh}`, class: 'sym-seam' }),
-        boss(0, -hh - 4, 10, 5),
-        boss(0, hh - 1, 10, 5),
+        saddle(-hw * 0.55), saddle(hw * 0.55),
+        ...shell(d, liquid),
+        boss(0, -hh - 4),
+        boss(0, hh - 1),
         svgText('', { id: `tanklevel-${c.id}`, x: 0, y: 4, class: 'sym-tank-level', 'text-anchor': 'middle' })
       );
+      return g;
     }
 
     // 2:1 elliptical heads, capped so a short, wide tank does not become a pill.
     const cap = Math.min(hw * 0.5, h * 0.2);
     const d = uprightBody(hw, hh, cap);
-    const ry = cap * 0.3;
     clip.append(svgEl('path', { d }));
-    return svgEl('g', {},
-      clip,
-      ...shell(d, 'pid-shade-v', [
-        svgEl('rect', { id: `level-${c.id}`, x: -hw, y: hh, width: w, height: 0, class: 'sym-level', 'clip-path': `url(#clip-${c.id})`, style: fluid }),
-        // The free surface. Moved with the level by page-pid.js.
-        svgEl('ellipse', { id: `surface-${c.id}`, cx: 0, cy: hh, rx: hw, ry, class: 'sym-surface', 'clip-path': `url(#clip-${c.id})`, style: fluid, display: 'none' }),
-        // Internals, seen through the shell: the pressurant diffuser hanging
-        // from the top port, and the outlet's anti-vortex baffle at the bottom.
-        svgEl('path', { d: `M0,${-hh} L0,${-hh + cap * 0.9}`, class: 'sym-internal' }),
-        svgEl('ellipse', { cx: 0, cy: -hh + cap * 0.9, rx: hw * 0.16, ry: 2.5, class: 'sym-internal' }),
-        svgEl('path', { d: `M0,${hh} L0,${hh - cap * 0.55} M${-hw * 0.14},${hh - cap * 0.55} L${hw * 0.14},${hh - cap * 0.55}`, class: 'sym-internal' }),
-      ], uprightBody(hw - 3, hh - 3, cap - 2)),
-      svgEl('path', { d, class: 'sym-shade', fill: 'url(#pid-shade-dome)' }),
-      seam(hw, -hh + cap, ry),
-      seam(hw, hh - cap, ry),
-      // Frame straps, a third of the way in from each end.
-      seam(hw + 1.5, -hh + cap + (h - 2 * cap) * 0.28, ry, 'sym-strap'),
-      seam(hw + 1.5, hh - cap - (h - 2 * cap) * 0.28, ry, 'sym-strap'),
-      boss(0, -hh - 4),
-      boss(0, hh - 2),
+    g.append(
+      ...shell(d, liquid),
+      boss(0, -hh - 4, 12, 6),
+      boss(0, hh - 2, 12, 6),
       // Differential-pressure fill level, painted over the liquid. Hidden
       // until page-pid.js has a number to put in it.
       svgText('', { id: `tanklevel-${c.id}`, x: 0, y: 6, class: 'sym-tank-level', 'text-anchor': 'middle' })
     );
+    return g;
   },
 
   /**
    * High-pressure gas cylinders: the 6K bottles on the stand. Hemispherical
-   * shoulder, a near-flat base, the neck, the CGA valve with its handwheel,
-   * and -- for a bank -- a pigtail from each valve into a shared manifold with
-   * one line up from the centre.
+   * shoulder, a near-flat base, the valve on the neck, and -- for a bank -- a
+   * pigtail from each valve into a shared manifold with one line up from the
+   * centre.
    *
    * `count` draws that many bottles side by side inside `w`. A bank's pipe
    * starts at (x, y - h/2 - 24); a single bottle's at (x, y - h/2 - 14).
@@ -396,24 +318,18 @@ const SYMBOLS = {
     const pigtails = [];
     for (let i = 0; i < n; i++) {
       const cx = -W / 2 + hw + i * (w + gap);
-      const d = uprightBody(hw, hh, hw * 0.95, 5);
       g.append(svgEl('g', { transform: `translate(${cx},0)` },
-        ...shell(d, 'pid-shade-v', [], uprightBody(hw - 2.5, hh - 2.5, hw * 0.95 - 2, 3)),
-        svgEl('path', { d, class: 'sym-shade', fill: 'url(#pid-shade-dome)' }),
-        // Shoulder line where the stamped markings sit.
-        seam(hw, -hh + hw * 0.95, hw * 0.22),
-        // Neck, valve body, handwheel.
-        svgEl('rect', { x: -3.5, y: -hh - 3, width: 7, height: 4, class: 'sym-metal' }),
-        svgEl('rect', { x: -5, y: -hh - 10, width: 10, height: 7, class: 'sym-metal' }),
-        svgEl('ellipse', { cx: 0, cy: -hh - 11.5, rx: 6.5, ry: 1.8, class: 'sym-metal' }),
+        ...shell(uprightBody(hw, hh, hw * 0.95, 5)),
+        // Cylinder valve on the neck.
+        svgEl('rect', { x: -4, y: -hh - 9, width: 8, height: 9, class: 'sym-fill' }),
       ));
       if (n > 1) {
         // Pigtail: out of the valve's side outlet and up into the manifold.
         const side = cx < 0 ? 1 : -1;
         pigtails.push(cx + side * 9);
         g.append(svgEl('path', {
-          d: `M${cx + side * 5},${-hh - 6} L${cx + side * 9},${-hh - 6} L${cx + side * 9},${manifoldY}`,
-          class: 'sym-line-thin', fill: 'none',
+          d: `M${cx + side * 4},${-hh - 5} L${cx + side * 9},${-hh - 5} L${cx + side * 9},${manifoldY}`,
+          class: 'sym-line',
         }));
       }
     }
@@ -423,16 +339,14 @@ const SYMBOLS = {
         svgEl('line', { x1: 0, y1: manifoldY, x2: 0, y2: -hh - 24, class: 'sym-line' })
       );
     } else {
-      g.append(svgEl('line', { x1: 0, y1: -hh - 13, x2: 0, y2: -hh - 14, class: 'sym-line' }));
+      g.append(svgEl('line', { x1: 0, y1: -hh - 9, x2: 0, y2: -hh - 14, class: 'sym-line' }));
     }
     return g;
   },
 
   /**
-   * LOX supply dewar: a squat, heavily insulated vessel on casters, with the
-   * crown -- the guard ring on posts that protects the valves on top -- and
-   * the liquid withdrawal valve inside it. The line leaves the withdrawal
-   * valve at (x, y - h/2 - 17).
+   * LOX supply dewar: a squat vessel with the liquid withdrawal valve on top.
+   * The line leaves the withdrawal valve at (x, y - h/2 - 17).
    */
   dewar: (c) => {
     const w = c.w ?? 84, h = c.h ?? 100;
@@ -440,76 +354,37 @@ const SYMBOLS = {
     const top = -hh + 8, bottom = hh - 8;
     const d = `M${-hw},${top + 8} A${hw},8 0 0 1 ${hw},${top + 8} L${hw},${bottom - 6}
                Q${hw},${bottom} ${hw - 6},${bottom} L${-hw + 6},${bottom} Q${-hw},${bottom} ${-hw},${bottom - 6} Z`;
-    const crownY = -hh - 10;
     return svgEl('g', {},
-      // Casters.
-      svgEl('circle', { cx: -hw + 9, cy: hh - 3, r: 4, class: 'sym-metal' }),
-      svgEl('circle', { cx: hw - 9, cy: hh - 3, r: 4, class: 'sym-metal' }),
-      svgEl('rect', { x: -hw + 2, y: bottom - 1, width: 2 * hw - 4, height: 4, class: 'sym-metal' }),
-      // Vacuum-jacketed: the inner vessel that holds the LOX shows through the
-      // outer shell, the way the double wall actually is.
-      ...shell(d, 'pid-shade-v', [
-        svgEl('path', {
-          d: `M${-hw + 7},${top + 16} A${hw - 7},6 0 0 1 ${hw - 7},${top + 16} L${hw - 7},${bottom - 12}
-              Q${hw - 7},${bottom - 7} ${hw - 12},${bottom - 7} L${-hw + 12},${bottom - 7} Q${-hw + 7},${bottom - 7} ${-hw + 7},${bottom - 12} Z`,
-          class: 'sym-internal',
-        }),
-        svgEl('path', { d: `M0,${top} L0,${top + 12}`, class: 'sym-internal' }),
-      ]),
-      svgEl('path', { d, class: 'sym-shade', fill: 'url(#pid-shade-dome)' }),
-      seam(hw, top + 8, 4),
-      // Vacuum-jacket band.
-      seam(hw, bottom - 16, 4, 'sym-strap'),
-      // Crown: posts and the guard ring, drawn in perspective.
-      svgEl('path', { d: `M${-hw + 6},${top + 4} L${-hw + 6},${crownY} M${hw - 6},${top + 4} L${hw - 6},${crownY}`, class: 'sym-line-thin' }),
-      svgEl('ellipse', { cx: 0, cy: crownY, rx: hw - 6, ry: 3.5, class: 'sym-ring' }),
-      // Withdrawal valve and its gauge.
-      svgEl('rect', { x: -4, y: top - 6, width: 8, height: 8, class: 'sym-metal' }),
+      ...shell(d),
+      // Withdrawal valve.
+      svgEl('rect', { x: -4, y: top - 6, width: 8, height: 8, class: 'sym-fill' }),
       svgEl('line', { x1: 0, y1: top - 6, x2: 0, y2: -hh - 17, class: 'sym-line' }),
-      svgEl('circle', { cx: 12, cy: top - 3, r: 4, class: 'sym-metal' }),
-      svgEl('line', { x1: 12, y1: top - 3, x2: 14, y2: top - 5, class: 'sym-line-thin' }),
     );
   },
 
   /**
-   * Air compressor: a horizontal receiver with the motor and the finned pump
-   * head on top of it. Discharges from the bottom of the receiver at
-   * (x, y + 35).
+   * Air compressor: a horizontal receiver with the motor and the pump head on
+   * top of it. Discharges from the bottom of the receiver at (x, y + 35).
    */
   compressor: (c) => {
     const w = c.w ?? 84;
     const hw = w / 2;
     const rY = 16, rH = 13;            // receiver centre, half-height
-    const d = lyingBody(hw, rH, rH * 0.8);
-    const rec = svgEl('g', { transform: `translate(0,${rY})` },
-      // Feet.
-      svgEl('path', { d: `M${-hw * 0.6},${rH} l-3,6 M${-hw * 0.6},${rH} l3,6 M${hw * 0.6},${rH} l-3,6 M${hw * 0.6},${rH} l3,6`, class: 'sym-line-thin' }),
-      ...shell(d, 'pid-shade-h', [], lyingBody(hw - 2.5, rH - 2.5, rH * 0.8 - 2)),
-      boss(0, rH - 1, 8, 4),
-    );
-    const fins = [];
-    for (let y = -24; y <= -8; y += 4) fins.push(`M6,${y} L28,${y}`);
     return svgEl('g', {},
-      rec,
-      // Motor: a shaded barrel with its cooling ribs.
-      svgEl('rect', { x: -32, y: -20, width: 30, height: 17, rx: 2, class: 'sym-vessel' }),
-      svgEl('rect', { x: -32, y: -20, width: 30, height: 17, rx: 2, class: 'sym-shade', fill: 'url(#pid-shade-h)' }),
-      svgEl('rect', { x: -32, y: -20, width: 30, height: 17, rx: 2, class: 'sym-vessel-stroke' }),
-      svgEl('path', { d: 'M-26,-20 L-26,-3 M-20,-20 L-20,-3 M-14,-20 L-14,-3 M-8,-20 L-8,-3', class: 'sym-seam' }),
-      // Pump head: finned cylinder block.
-      svgEl('path', { d: 'M4,-3 L8,-28 L26,-28 L30,-3 Z', class: 'sym-vessel' }),
-      svgEl('path', { d: 'M4,-3 L8,-28 L26,-28 L30,-3 Z', class: 'sym-shade', fill: 'url(#pid-shade-v)' }),
-      svgEl('path', { d: 'M4,-3 L8,-28 L26,-28 L30,-3 Z', class: 'sym-vessel-stroke' }),
-      svgEl('path', { d: fins.join(' '), class: 'sym-seam' }),
-      // Belt guard between the two.
-      svgEl('path', { d: 'M-2,-14 L4,-14', class: 'sym-line-thin' }),
+      svgEl('g', { transform: `translate(0,${rY})` },
+        ...shell(lyingBody(hw, rH, rH * 0.8)),
+        boss(0, rH - 1, 8, 4),
+      ),
+      // Motor, and the pump head beside it.
+      svgEl('rect', { x: -30, y: -18, width: 28, height: 15, class: 'sym-fill' }),
+      svgEl('path', { d: 'M4,-3 L8,-26 L26,-26 L30,-3 Z', class: 'sym-fill' }),
       svgEl('line', { x1: 0, y1: rY + rH + 3, x2: 0, y2: 35, class: 'sym-line' }),
     );
   },
 
   /**
-   * Thrust chamber: injector head, a shaded chamber barrel, and the
-   * converging-diverging nozzle, drawn as one continuous metal contour.
+   * Thrust chamber: injector head, the chamber barrel and the
+   * converging-diverging nozzle, drawn as one continuous contour.
    */
   engine: (c) => {
     const w = c.w ?? 120, h = c.h ?? 260;
@@ -523,26 +398,12 @@ const SYMBOLS = {
                      L${ehw},${exitY} L${thw},${throatY} L${chw},${barrelBottom} L${chw},${injH} Z`;
 
     return svgEl('g', {},
-      // Injector / head end, with its manifold bolt circle.
-      svgEl('rect', { x: -hw, y: 0, width: w, height: injH, rx: 1.5, class: 'sym-vessel' }),
-      svgEl('rect', { x: -hw, y: 0, width: w, height: injH, rx: 1.5, class: 'sym-shade', fill: 'url(#pid-shade-v)' }),
-      svgEl('rect', { x: -hw, y: 0, width: w, height: injH, rx: 1.5, class: 'sym-vessel-stroke' }),
-      svgEl('line', { x1: -hw, y1: injH * 0.5, x2: hw, y2: injH * 0.5, class: 'sym-seam' }),
-      ...[-0.7, -0.35, 0, 0.35, 0.7].map((f) => svgEl('circle', { cx: f * hw, cy: injH * 0.25, r: 1.4, class: 'sym-bolt' })),
-      ...shell(contour, 'pid-shade-v', [
+      svgEl('rect', { x: -hw, y: 0, width: w, height: injH, class: 'sym-fill' }),
+      ...shell(contour, [
         // Warm core where the propellants burn -- dark until the chamber
-        // makes pressure; page-pid.js fades it in with the plume. Then the
-        // chamber wall, drawn through the shell.
+        // makes pressure; page-pid.js fades it in with the plume.
         svgEl('path', { id: `hot-${c.id}`, d: contour, fill: 'url(#pid-hot)', class: 'sym-hot', opacity: 0 }),
-        svgEl('path', {
-          d: `M${-chw + 4},${injH + 3} L${-chw + 4},${barrelBottom} L${-thw + 3},${throatY} M${chw - 4},${injH + 3} L${chw - 4},${barrelBottom} L${thw - 3},${throatY}`,
-          class: 'sym-internal', fill: 'none',
-        }),
       ]),
-      // Throat ring and chamber flange: where the barrel meets the nozzle.
-      seam(chw, injH + 4, 3),
-      svgEl('line', { x1: -thw - 2, y1: throatY, x2: thw + 2, y2: throatY, class: 'sym-seam' }),
-      svgEl('path', { d: `M${-ehw},${exitY} A${ehw},3 0 0 0 ${ehw},${exitY}`, class: 'sym-seam' }),
       // Exhaust plume, shown only while the chamber is producing pressure.
       // Kept short enough to clear the engine label beneath it.
       svgEl('path', {
@@ -796,15 +657,15 @@ export function renderValve(valve, groupColor) {
   const ly = side === 'bottom' ? 40 : -2 - (lines - 1) * 6;
   g.append(svgText(tag, { x: lx, y: ly, class: 'pid-label strong', 'text-anchor': anchor, 'line-height': 11 }));
 
-  // The state, boxed: a small caps chip under the tag, the way a segmented
-  // control shows its lit half. Hairline and faint ink while closed; the
-  // outline and text take the open colour when it opens. Fixed width, so a
-  // chip does not grow and shrink as OPEN becomes CLOSED.
+  // The state: a small caps chip under the tag, the way a segmented control
+  // shows its lit half. Bare faint text while closed; a tinted plate in the
+  // open colour when it opens. Fixed width, so a chip does not grow and
+  // shrink as OPEN becomes CLOSED.
   const chipW = VALVE_CHIP_W, chipH = 12;
   const cx = anchor === 'start' ? lx + chipW / 2 : anchor === 'end' ? lx - chipW / 2 : lx;
   const cy = ly + 11 * (lines - 1) + 5 + chipH / 2;
   g.append(svgEl('g', { class: 'pid-state-chip', transform: `translate(${cx},${cy})` },
-    svgEl('rect', { x: -chipW / 2, y: -chipH / 2, width: chipW, height: chipH, rx: 1.5, class: 'pid-state-box' }),
+    svgEl('rect', { x: -chipW / 2, y: -chipH / 2, width: chipW, height: chipH, rx: 2, class: 'pid-state-box' }),
     svgText('', { x: 0, y: 3, class: 'pid-valve-state', id: `pvs-${valve.id}`, 'text-anchor': 'middle' })
   ));
 
@@ -818,7 +679,7 @@ export function renderValve(valve, groupColor) {
   const coil = svgEl('circle', {
     class: 'pid-coil',
     id: `pvc-${valve.id}`,
-    cx: 22, cy: -26, r: 4.5,
+    cx: 20, cy: -24, r: 3,
     dataset: { coil: 'unknown' },
   });
   coil.append(svgEl('title', {}, document.createTextNode('')));
@@ -831,9 +692,9 @@ export function renderValve(valve, groupColor) {
  * Instrument value tile, pinned to the drawing beside the tap it reads.
  *
  *   ┌──────────┐
- *   ▌PT21      │   tag, mono, quiet — the group colour is the tick on the left
- *   ▌ 14.6 psi │   live value, right-aligned, with a dim unit
- *   ▌ ~~~~~~~~ │   the last few seconds of it, as a hairline trace
+ *   │PT21      │   tag, condensed caps, faint
+ *   │ 14.6 psi │   live value, right-aligned, with a dim unit
+ *   │ ~~~~~~~~ │   the last few seconds of it, as a hairline trace
  *   └──────────┘
  *
  * Replaces the ISA bubble. A bubble is the right symbol on a paper drawing,
@@ -842,10 +703,8 @@ export function renderValve(valve, groupColor) {
  * to fit either into. The tile is centred where the bubble was, so every
  * `pid.x/y` in the config still lands in the same place.
  *
- * `group` carries the colour, so a glance separates the LOX side from the fuel
- * side and both from the thermocouples and load cells. Alarm state repaints
- * the tile's outline and value on top of that — knowing a channel is a TC
- * matters less than knowing it is in danger.
+ * The tile is borderless at rest; only an out-of-limits reading draws its
+ * outline, so the frames on the drawing are the ones worth looking at.
  */
 export const TILE = { w: 62, h: 42 };
 
@@ -859,7 +718,6 @@ export function renderInstrument(sensor, group) {
     class: 'pid-instrument',
     id: `pi-${sensor.id}`,
     dataset: { status: 'stale', sensorId: sensor.id },
-    style: group?.color ? `--group-color: ${group.color}` : '',
   });
 
   if (p.lead) {
@@ -880,10 +738,9 @@ export function renderInstrument(sensor, group) {
   const tagSize = tag.length > fits ? Math.max(6, (8.5 * fits) / tag.length) : null;
 
   g.append(
-    svgEl('rect', { x: x0, y: y0, width: w, height: h, rx: 2, class: 'pid-tile' }),
-    svgEl('rect', { x: x0, y: y0, width: 2, height: h, class: 'pid-tile-tick' }),
+    svgEl('rect', { x: x0, y: y0, width: w, height: h, rx: 3, class: 'pid-tile' }),
     svgEl('text', {
-      x: x0 + 7, y: y0 + 11, class: 'pid-tag',
+      x: x0 + 6, y: y0 + 11, class: 'pid-tag',
       style: tagSize ? `font-size: ${tagSize.toFixed(2)}px` : null,
     }, document.createTextNode(tag)),
     svgEl('text', { x: x0 + w - 6, y: y0 + 26, class: 'pid-reading', 'text-anchor': 'end' },
@@ -904,9 +761,20 @@ export function tileTraceBox(sensor) {
   return { x: sensor.pid.x - w / 2 + 7, y: sensor.pid.y - TILE.h / 2 + 30, w: w - 13, h: 8 };
 }
 
+/**
+ * The drawing's colour for a fluid: the theme token where the station has one
+ * (LOX, fuel, nitrogen), else the colour the stand config gives it, else the
+ * neutral ink.
+ */
+const FLUID_TOKENS = { lox: '--lox', fuel: '--fuel', n2: '--gn2', gn2: '--gn2' };
+export function fluidColor(key, fluid) {
+  const fallback = fluid?.color || 'var(--text-muted)';
+  return FLUID_TOKENS[key] ? `var(${FLUID_TOKENS[key]}, ${fallback})` : fallback;
+}
+
 /** Process line. Returns {node, flowNode} — flowNode carries the flow dashes. */
 export function renderPipe(pipe, fluidCfg) {
-  const fluid = fluidCfg[pipe.fluid] || { color: '#888', width: 4 };
+  const fluid = fluidCfg[pipe.fluid] || { width: 4 };
   const d = pipe.points.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt[0]},${pt[1]}`).join(' ');
 
   // The fluid colour rides in as a variable so the stylesheet decides how
@@ -916,7 +784,7 @@ export function renderPipe(pipe, fluidCfg) {
     d,
     class: 'pid-pipe',
     id: `pipe-${pipe.id}`,
-    style: `--pipe-color: ${fluid.color}; stroke-width: ${lineWidth(fluid)}px`,
+    style: `--pipe-color: ${fluidColor(pipe.fluid, fluid)}; stroke-width: ${lineWidth(fluid)}px`,
     fill: 'none',
   });
 

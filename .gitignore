@@ -2,6 +2,9 @@
 data/*.csv
 data/*.meta.json
 
+# The cRIO controller's black box when it runs here (--driver=crio-sim).
+data/crio-blackbox/
+
 # Reference traces from other stands, kept locally as format references
 # rather than in the repo — they are megabytes of rows nothing reads.
 TRITON_*.csv
@@ -20,3 +23,9 @@ Thumbs.db
 
 # Python bytecode from the DAQ sidecar.
 __pycache__/
+*.pyc
+
+# StandScript: the editor stub GC generates next to the scripts, and the timestamped
+# backups it writes before every save from the Scripts tab.
+scripts/*/standscript.pyi
+scripts/*/backups/

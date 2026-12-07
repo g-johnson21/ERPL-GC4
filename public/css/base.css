@@ -5,48 +5,72 @@
    ========================================================================== */
 
 :root {
-  /* Accent is overwritten at runtime from config.ui.accent. In this design
-     it is a SIGNAL colour (focus, progress, the running sequence) -- never a
-     button fill. Primary buttons are neutral; see MODERN_GUI.md §2.2. */
-  --accent: #3b82f6;
-  --accent-ink: #ffffff;
-
-  /* Light theme: the same instrument-panel restraint as dark, inverted.
-     Zinc greys, hairlines, colour only where it means something. */
-  --bg: #fafafa;
+  /* Tokens follow docs/STYLE_GUIDE.md. :root is the light theme; dark (the
+     stand's primary theme) overrides below. */
+  --bg: #f4f6f8;
   --surface: #ffffff;
-  --surface-2: #f4f4f5;
-  --surface-3: #e9e9ec;
-  --border: #e4e4e7;
-  --border-strong: #c8c8cf;
-  --text: #18181b;
-  --text-muted: #52525b;
-  --text-faint: #8e8e96;
+  --surface-2: #f7f9fa;
+  --surface-3: #eceff2;
+  --border: #dde2e7;
+  --border-strong: #c3cbd3;
+  --text: #0e1419;
+  --text-muted: #4a5560;
+  --text-faint: #7d8893;
 
-  --ok: #16a34a;
-  --ok-bg: color-mix(in srgb, #16a34a 10%, transparent);
-  --warn: #c2780a;
-  --warn-bg: color-mix(in srgb, #c2780a 10%, transparent);
-  --danger: #dc2626;
-  --danger-bg: color-mix(in srgb, #dc2626 9%, transparent);
-  --info: #2563eb;
-  --info-bg: color-mix(in srgb, #2563eb 9%, transparent);
-  --idle: #71717a;
-  --idle-bg: color-mix(in srgb, #71717a 10%, transparent);
+  /* ERPL gold: where you are (active nav, selection, focus). Never a state.
+     --accent is kept as an alias for older rules; config.ui.accent is ignored. */
+  --gold: #b7840a;
+  --accent: var(--gold);
+  --accent-ink: #0e1419;
 
-  /* Nominal trace ink for sparklines and plots -- a desaturated indigo that
-     reads as "data", distinct from every state colour. */
-  --spark: #6366f1;
+  --ok: #1a9a55;
+  --warn: #b86e00;
+  --danger: #d42a27;
+  --info: #1f6fd1;
+  --idle: #6b7580;
 
-  /* Flat. Depth comes from hairlines and a step in surface tone, not blur. */
+  --trace: #3d6fd6;
+  --series-1: #3d6fd6;
+  --series-2: #0e9aa3;
+  --series-3: #b7840a;
+  --series-4: #c026d3;
+  --series-5: #5f9a0a;
+  --series-6: #e0631a;
+  /* P&ID fluids only. */
+  --lox: #1f6fd1;
+  --fuel: #e0522d;
+  --gn2: #2f8a52;
+
+  /* Older name for the nominal trace ink (spark.js, pid.css). */
+  --spark: var(--trace);
+
+  /* Only modals and popovers get a shadow. */
   --shadow: none;
   --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 22%);
 
-  --radius: 4px;
   --radius-sm: 2px;
-  --radius-lg: 6px;
+  --radius: 3px;
+  --radius-lg: 4px;
+  /* The ERPL cut: header brand plate, mission clock plate, ABORT. Nowhere else. */
+  --cut: 8px;
+  --cut-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
 
-  --header-h: 40px;
+  --header-h: 48px;
+  /* The header band: a slate plate, lighter than the page, with a recessed
+     well in the page's tone. --hdr-plate-hi is the STATE block and hovers;
+     --hdr-raise is a button sitting on the plate; --hdr-line the slanted
+     dividers drawn on it. */
+  --hdr-plate: #dfe4ea;
+  --hdr-plate-hi: #e9edf1;
+  --hdr-raise: #ffffff;
+  --hdr-line: #b7c0ca;
+  /* The brand plate: the top layer, its own step off the slate plate (in
+     light, deeper: white would merge with the page-toned active tab). */
+  --hdr-brand: #cbd3dc;
+  /* How far Bahnschrift's caps sit above the centre of their line box, as
+     laid out (Chromium rounds the .79em ascent up, cap height is .71em).
+     Measured at 11-13px. Resolved per element. */
+  --cap-shift: .085em;
   /* The sidebar's two columns, at their DESIGN width: left holds ARM, the
      sequences and the log; right holds the bang-bang cards. They are drawn at
      these widths and then zoomed to fit the window -- see .sidebar below and
@@ -54,15 +78,6 @@
   --sidebar-ops-w: 280px;
   --sidebar-bb-w: 312px;
 
-  /* Two faces, two jobs: grotesk sans for UI and prose, monospace for every
-     tag, value, unit and timestamp. No web fonts are fetched -- a stand has
-     no internet -- so these resolve to whatever the station has installed. */
-  /* One type scale for the whole station. Seven steps, not nineteen: tiny
-     caps chips, eyebrows and units, secondary text, UI text, body, section
-     titles, page titles. Live values and the brand keep their own sizes --
-     they are data and identity, not text. Weights follow the same rule:
-     400 for text, 500 for emphasis and caps labels, 600 for live values,
-     700 only where the weight is the message (ABORT, ARMED). */
   --fs-2xs: 9px;
   --fs-xs: 10px;
   --fs-sm: 11px;
@@ -71,35 +86,62 @@
   --fs-lg: 15px;
   --fs-xl: 20px;
 
-  --mono: "JetBrains Mono", "Geist Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
-  --sans: "Inter", "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  /* One typeface. Bahnschrift ships with Windows 10+; no web font is fetched
+     (a stand has no internet). --sans and --mono are aliases so every older
+     rule lands on it; --code is the one monospace, for code editors only. */
+  --font: "Bahnschrift", "D-DIN", "DIN Alternate", "Barlow", "Segoe UI", system-ui, sans-serif;
+  --sans: var(--font);
+  --mono: var(--font);
+  --code: "Cascadia Mono", "JetBrains Mono", "SF Mono", ui-monospace, Consolas, monospace;
 }
 
-/* Dark: near-black, quiet, instrument-grade. No pure white text -- the
-   brightest ink is #e5e5e5, which is most of why it reads calm. */
+/* Each state's -bg companion, ~12%. var() resolves on <html>, so the mix
+   follows whichever theme is active. */
+:root {
+  --ok-bg: color-mix(in srgb, var(--ok) 12%, transparent);
+  --warn-bg: color-mix(in srgb, var(--warn) 12%, transparent);
+  --danger-bg: color-mix(in srgb, var(--danger) 12%, transparent);
+  --info-bg: color-mix(in srgb, var(--info) 12%, transparent);
+  --idle-bg: color-mix(in srgb, var(--idle) 14%, transparent);
+}
+
+/* Dark: the primary theme -- the stand runs at night. */
 [data-theme="dark"] {
-  --bg: #0a0a0a;
-  --surface: #0f0f10;
-  --surface-2: #161618;
-  --surface-3: #1f1f22;
-  --border: #232326;
-  --border-strong: #34343a;
-  --text: #e5e5e5;
-  --text-muted: #a1a1a6;
-  --text-faint: #6b6b70;
+  --bg: #06080b;
+  --surface: #0b0e12;
+  --surface-2: #10151b;
+  --surface-3: #171e26;
+  --border: #1b232c;
+  --border-strong: #2a3542;
+  --text: #d7dee5;
+  --text-muted: #8a96a3;
+  --text-faint: #55616d;
 
-  --ok: #22c55e;
-  --ok-bg: color-mix(in srgb, #22c55e 11%, transparent);
-  --warn: #f59e0b;
-  --warn-bg: color-mix(in srgb, #f59e0b 11%, transparent);
-  --danger: #ef4444;
-  --danger-bg: color-mix(in srgb, #ef4444 12%, transparent);
-  --info: #3b82f6;
-  --info-bg: color-mix(in srgb, #3b82f6 12%, transparent);
-  --idle: #6b6b70;
-  --idle-bg: color-mix(in srgb, #6b6b70 14%, transparent);
+  --gold: #f0b323;
+  --accent-ink: #06080b;
 
-  --spark: #818cf8;
+  --hdr-plate: #222b36;
+  --hdr-plate-hi: #2b3542;
+  --hdr-raise: #3a4757;
+  --hdr-line: #3d4958;
+  --hdr-brand: #36424f;
+
+  --ok: #34d17a;
+  --warn: #f5a524;
+  --danger: #ff4d4a;
+  --info: #4ea1ff;
+  --idle: #5f6b77;
+
+  --trace: #8ab4ff;
+  --series-1: #8ab4ff;
+  --series-2: #4fd1d9;
+  --series-3: #f0b323;
+  --series-4: #e879f9;
+  --series-5: #a3e635;
+  --series-6: #fb923c;
+  --lox: #4ea1ff;
+  --fuel: #ff7a59;
+  --gn2: #5cb87a;
 
   --shadow: none;
   --shadow-lg: 0 20px 50px -12px rgb(0 0 0 / 80%);
@@ -108,9 +150,10 @@
 /* The eyebrow: the small caps label that sits over every group and value.
    Shared by section titles, column heads and table headers. */
 .eyebrow {
-  font-family: var(--mono);
+  font-family: var(--font);
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
   text-transform: uppercase;
   color: var(--text-faint);
@@ -124,15 +167,18 @@ html, body {
 }
 
 body {
-  font-family: var(--sans);
+  font-family: var(--font);
   font-size: var(--fs-base);
   line-height: 1.45;
-  letter-spacing: -0.003em;
+  font-variant-numeric: tabular-nums;
   background: var(--bg);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
+
+/* Form controls default to the system face; one typeface means them too. */
+button, input, select, textarea { font-family: inherit; }
 
 /* Theme swaps should not animate every element on load. */
 body.theme-ready * { transition: background-color .1s, border-color .1s, color .1s; }
@@ -140,160 +186,473 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
 
 /* ------------------------------------------------------------------ header */
 
+/* 48px, STYLE_GUIDE.md §5: one band, edge to edge.
+
+     slate plate: logo ⟋ tabs ⟋ | well: readouts, LOG | STATE | plate: clock ⟋ icons
+
+   The plate (--hdr-plate) is lighter than the page. The tabs are segments of
+   it, split by thin slanted dividers. The plate ends on a slant into the
+   WELL, a recess in the page's own tone where the readouts live. STATE is a
+   solid block closing the well (red when armed). The plate resumes with the
+   clock and the icon buttons, again in slanted segments.
+
+   One angle everywhere: --slant (12px) across the 47px band; a
+   full-height slant runs --slant. The active tab is filled in the page's
+   tone, gold along its top, and drops a pixel through the header's bottom
+   rule, so it reads as the page's own tab.
+
+   Text boxes are trimmed to the caps so text centres on icons exactly; two-
+   line cells share a cap line 12px from the top and a baseline 13px off the
+   bottom. Every number that changes sits in a fixed-width .slot. */
 .app-header {
+  /* 12px across the 47px band, exactly (47 x .2553 left it at 11.9991px, so
+     every joint stepped a little differently). Whole pixels at DPR 1, 1.25
+     (15) and 1.5 (18). */
+  --slant: 12px;
+  --seg: polygon(var(--slant) 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
+  /* A segment whose right edge runs on under its neighbour: where two fills
+     meet, only the upper one's edge is anti-aliased, over a solid colour, so
+     no sliver of the plate beneath shows through the seam. */
+  --seg-l: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%);
   height: var(--header-h);
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 12px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  /* The bottom rule is one DEVICE pixel, so the band above it ends on a
+     whole device pixel too: at 1.25 a 1px rule left the band 58.75 device px
+     tall and every segment's bottom row blended into what was beneath. It is
+     the header's bottom padding, painted, not a border (Chrome rounds a
+     0.8px border back up to 1px). */
+  --rule: 1px;
+  padding-bottom: var(--rule);
+  background:
+    linear-gradient(var(--hdr-plate), var(--hdr-plate)) top / 100% calc(100% - var(--rule)) no-repeat,
+    var(--border-strong);
   position: relative;
   z-index: 40;
 }
+@media (resolution: 1.25dppx) { .app-header { --rule: .8px; } }
+@media (resolution: 1.5dppx) { .app-header { --rule: calc(2px / 3); } }
+@media (resolution: 1.75dppx) { .app-header { --rule: calc(4px / 7); } }
+.brand-mark, .brand-stand, .nav a span, .hs-label, .hs-value > span,
+.rec-name, .rec-meta > span, .clock, .hdr-plate span {
+  text-box: trim-both cap alphabetic;
+}
 
+/* A number that changes, in a box of fixed width (chrome.js slot()). */
+.slot {
+  display: inline-block;
+  flex: none;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Logo and stand name: the top layer. Its own tone, a step above the
+   plate, ending on the header's slant laid OVER the first tab, which
+   carries on underneath (so that tab's own divider is not drawn). */
 .brand {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  gap: 10px;
+  flex: none;
+  padding: 0 calc(10px + var(--slant)) 0 14px;
+  background: var(--hdr-brand);
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
   white-space: nowrap;
 }
-.brand .org-logo {
-  height: 16px;
-  width: auto;
-  display: block;
-  flex: none;
-}
-.brand .brand-mark {
-  color: var(--accent);
-  font-size: var(--fs-lg);
-}
-/* Stand badge, separated from the org mark by a hairline rule. */
+.nav a:first-child::before { visibility: hidden; }
+.brand .org-logo { width: auto; display: block; flex: none; }
+.brand .brand-mark { font-size: var(--fs-lg); font-weight: 600; }
 .brand .brand-stand {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-left: 9px;
-  margin-left: 1px;
-  border-left: 1px solid var(--border);
-  font-family: var(--mono);
-  font-weight: 500;
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
-  letter-spacing: .08em;
+  padding-left: 10px;
+  border-left: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .1em;
   text-transform: uppercase;
-}
-.brand .stand-logo {
-  height: 20px;
-  width: auto;
-  display: block;
-  flex: none;
+  color: var(--text);
 }
 
-/* Never shrinks. `overflow: hidden` used to let the page links be squeezed
-   away one character at a time when something else in the header grew — a
-   nav that silently loses its last entry is worse than a header that has to
-   find the room elsewhere. */
+/* Slanted segments: tabs, the clock and the icon buttons. Each overlaps the
+   one before by a slant, so their slanted edges coincide, and draws the
+   divider along its own left edge. The clip also bounds hover and clicks. */
+.nav a, .header-end > * {
+  position: relative;
+  clip-path: var(--seg);
+}
+.nav a + a, .header-end > * + * { margin-left: calc(-1 * var(--slant)); }
+.nav a::before, .header-end > * + *::before, .arm-acts .hdr-plate + .hdr-plate::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--slant) + 1px);
+  pointer-events: none;
+  /* A 1px parallelogram on exactly the clip's slanted edge. A hard-stop
+     gradient drew it unanti-aliased: whole pixels stepping sideways, 1 or 2
+     device px wide depending on where each joint landed. */
+  background: var(--hdr-line);
+  clip-path: polygon(var(--slant) 0, calc(var(--slant) + 1px) 0, 1px 100%, 0 100%);
+}
+
+/* Never shrinks: a nav that silently loses its last entry is worse than a
+   header that has to find the room elsewhere. Overlaps the logo by a slant
+   (the first divider), and the header's rule by a pixel (the active tab). */
 .nav {
   display: flex;
-  gap: 0;
-  margin-left: 4px;
+  align-items: stretch;
   flex: none;
-  align-self: stretch;
-  overflow: hidden;
+  margin: 0 0 0 calc(-1 * var(--slant));
 }
-/* Flat text tabs. The active one is simply brighter ink with a hairline
-   under it -- no pill, no fill, no colour. */
 .nav a {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 11px;
-  color: var(--text-faint);
+  gap: 7px;
+  padding: 0 calc(10px + var(--slant)) 0 calc(8px + var(--slant));
+  color: var(--text-muted);
   text-decoration: none;
-  font-weight: 400;
-  font-size: var(--fs-md);
+  font-size: var(--fs-base);
   white-space: nowrap;
-  box-shadow: inset 0 -1px 0 transparent;
 }
-.nav a:hover { color: var(--text-muted); }
-.nav a.active { color: var(--text); box-shadow: inset 0 -1px 0 var(--text); }
-.nav svg { width: 13px; height: 13px; opacity: .8; }
+.nav a:hover { background: var(--hdr-plate-hi); color: var(--text); }
+.nav a.active {
+  z-index: 1;
+  background: var(--bg);
+  color: var(--text);
+  /* Gold along the top; a page-toned pixel over the header's rule below,
+     with the clip carried down that pixel on the same slope. All the tabs
+     are 47px, so every slant in the band has one angle. */
+  box-shadow: inset 0 2px 0 var(--gold), 0 var(--rule) 0 var(--bg);
+  clip-path: polygon(var(--slant) 0, 100% 0, calc(100% - var(--slant) - var(--slant) / 47) calc(100% + var(--rule)), calc(var(--slant) / -47) calc(100% + var(--rule)));
+}
+/* The first tab runs on under the brand plate, which draws that edge. */
+.nav a:first-child { clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%); }
+.nav a.active:first-child { clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant) - var(--slant) / 47) calc(100% + var(--rule)), 0 calc(100% + var(--rule))); }
+/* The active fill is its own edge; no divider drawn on or against it. */
+.nav a.active::before, .nav a.active + a::before { visibility: hidden; }
+/* Likewise around a hovered segment: its fill edge is the edge, and a
+   divider beside it would double it. */
+.nav a:hover::before, .nav a:hover + a::before,
+.header-end > :hover::before, .header-end > :hover + *::before { visibility: hidden; }
+.nav a:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--gold); }
+/* State and hover changes in the band are instant: the global theme fade
+   smeared every slanted edge for a tenth of a second. */
+.app-header, .app-header * { transition: none !important; }
+.nav svg { width: 13px; height: 13px; flex: none; opacity: .7; }
+.nav a.active svg { opacity: 1; }
 
+/* The well: a recess in the plate, in the page's tone, entered on the same
+   slant as the tabs. Free to shrink; when what is in it no longer fits, its
+   contents overflow the header and fitHeader() compacts it. */
+.header-well {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: calc(-1 * var(--slant));
+  padding-left: var(--slant);
+  background: var(--bg);
+  /* No right padding for the slant: the last thing in here is the LOG tray,
+     whose own 12px right padding keeps its plates clear of it. Its right
+     edge runs on under STATE, which draws that seam. */
+  clip-path: var(--seg-l);
+}
 .header-spacer { flex: 1; }
+
+/* The readouts: one per fact, eyebrow over value, hairlines between. */
+.header-status { display: flex; align-items: stretch; flex: none; }
+.hs-item, .rec-readout, .hs-state-read, .clock-plate {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 12px 12px 13px;
+  min-width: 0;
+  white-space: nowrap;
+}
+/* Between the readouts (and before the LOG tray's plates): the tabs' seam,
+   a 1px parallelogram on the header's one slope, not a vertical hairline.
+   It leans across the gap: 4px into the cell before at the foot, a slant
+   less 4 into its own at the top -- 4px keeps the offset a whole device
+   pixel at DPR 1, 1.25 and 1.5. Absolutely placed, so no cell gets wider. */
+.hs-item:not(.hs-state), .rec-acts { position: relative; }
+.hs-item:not(.hs-state)::before, .rec-acts::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: calc(var(--slant) + 1px);
+  pointer-events: none;
+  background: var(--hdr-line);
+  clip-path: polygon(var(--slant) 0, calc(var(--slant) + 1px) 0, 1px 100%, 0 100%);
+}
+.header-well > .header-status > .hs-item:first-child::before { display: none; }
+.hs-label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  line-height: 1.1;
+}
+.hs-value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+}
+.hs-value.ok { color: var(--ok); }
+.hs-value.warn { color: var(--warn); }
+.hs-value.danger { color: var(--danger); }
+.hs-value.info { color: var(--info); }
+.hs-value.strong { font-weight: 700; letter-spacing: .04em; }
+/* Rate, age, row counts: secondary to the state beside them. */
+.hs-sub {
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  font-stretch: 87.5%;
+  color: var(--text-faint);
+}
+.hs-value > .hs-sub + .hs-sub { margin-left: -2px; }
+/* The sequence's T+ is on the clock; this copy is for when the clock is gone. */
+.hs-sub.seq-t { display: none; }
+
+/* Buttons in the header: solid plates, no border, the right edge on the
+   header's slant. Plate-toned in the well; a step lighter on a plate. */
+.hdr-plate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex: none;
+  align-self: center;
+  height: 26px;
+  padding: 0 calc(8px + var(--slant) * 26 / 47) 0 10px;
+  border: none;
+  border-radius: 0;
+  background: var(--hdr-plate);
+  color: var(--text);
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant) * 26 / 47) 100%, 0 100%);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hdr-plate svg { width: 9px; height: 9px; flex: none; }
+.hdr-plate:hover:not(:disabled) { background: var(--hdr-plate-hi); }
+.hdr-plate:disabled { opacity: .45; cursor: not-allowed; }
+/* An outline would be cut off by the clip; the ring goes inside. */
+.hdr-plate:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--gold); }
+
+/* STATE, with ARM / DISARM: a parallelogram segment of the band, overlapping
+   the well and the clock on the same slant, of fixed width so arming moves
+   nothing. Inside it, STATE's readout, then ARM and DISARM as full-height
+   segments split by the tabs' slanted divider; the last one's right edge is
+   the block's. Slate when safe; armed or aborted, the one solid red block in
+   the header -- nothing else up here may look like it. */
+.hs-state {
+  position: relative;
+  flex: none;                     /* never squeezed: DISARM must stay whole */
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  margin-left: calc(-1 * var(--slant));
+  border-left: none;
+  /* The block paints nothing itself: Chrome applies a clip to each layer
+     inside it separately, so a block background showed through, as a
+     fringe, wherever a segment's edge lay on the block's. Its tone is the
+     STATE segment's, which runs on under ARM. */
+  --hs-bg: var(--hdr-plate-hi);
+  clip-path: var(--seg);
+}
+.hs-state-read { width: calc(94px + var(--slant));flex: none; padding-left: calc(12px + var(--slant)); background: var(--hs-bg); }
+.hs-state .hs-value { font-size: var(--fs-lg); }
+.arm-acts { display: flex; align-items: stretch; }
+/* Each overlaps what is before it by a slant; the clip decides which one a
+   click in the shared triangle belongs to. */
+.hs-state .hdr-plate {
+  position: relative;
+  align-self: stretch;
+  height: auto;
+  margin-left: calc(-1 * var(--slant));
+  padding: 0 var(--slant);
+  background: var(--hdr-raise);
+  /* Right edge runs on under DISARM / is cut by the block's own clip. */
+  clip-path: var(--seg-l);
+}
+.hs-state .hdr-plate:hover:not(:disabled) { background: color-mix(in srgb, var(--hdr-raise) 88%, var(--text)); }
+/* The last segment runs past the block's slanted edge, so only the block's
+   clip draws it (its own box edge, on a fractional pixel, let the block's
+   colour fringe through). The block is no wider for it. */
+.arm-acts .hdr-plate:last-child {
+  width: calc(62px + 3 * var(--slant));
+  margin-right: calc(-1 * var(--slant));
+  padding-right: calc(2 * var(--slant));   /* label centred on the visible shape */
+}
+/* Between ARM and DISARM the divider is a 1px slit in the block's own tone. */
+.arm-acts .hdr-plate + .hdr-plate::before { background: var(--hs-bg); }
+/* Armed, the tone step between dark-red ARM and DISARM is the edge itself. */
+.hs-state[data-state="armed"] .arm-acts .hdr-plate + .hdr-plate::before { display: none; }
+/* Disabled is shown in opaque colours: with opacity, the segment running on
+   underneath would show through as a triangle. */
+.hs-state .hdr-plate:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--hdr-raise) 40%, var(--hdr-plate-hi));
+  color: color-mix(in srgb, var(--text) 40%, var(--hdr-plate-hi));
+}
+.arm-act { width: calc(46px + 2 * var(--slant)); }
+.disarm-act { width: calc(62px + 2 * var(--slant)); }
+.hs-state .disarm-act[data-active="true"] {
+  background: color-mix(in srgb, var(--ok) 10%, var(--hdr-plate-hi));
+  color: color-mix(in srgb, var(--ok) 60%, var(--hdr-plate-hi));
+}
+.hs-state[data-state="armed"], .hs-state[data-state="abort"] {
+  --hs-red: color-mix(in srgb, var(--danger) 80%, #000);
+  --hs-bg: var(--hs-red);
+}
+.hs-state[data-state="armed"] .hdr-plate:disabled, .hs-state[data-state="abort"] .hdr-plate:disabled {
+  background: color-mix(in srgb, #000 28%, var(--hs-red));
+  color: rgb(255 255 255 / 55%);
+}
+.hs-state .arm-act[data-active="true"]:disabled { color: #fff; }   /* lit: this is the state you are in */
+.hs-state[data-state="armed"] .hs-label, .hs-state[data-state="abort"] .hs-label { color: rgb(255 255 255 / 72%); }
+.hs-state[data-state="armed"] .hs-value, .hs-state[data-state="abort"] .hs-value { color: #fff; }
+/* Armed, DISARM is the one dark segment in the red block: the way out. Same
+   in both themes -- it sits on red, not on the page. */
+.hs-state[data-state="armed"] .disarm-act { background: #141a21; color: #fff; font-weight: 700; }
+.hs-state[data-state="armed"] .disarm-act:hover:not(:disabled) { background: #222b36; }
+
+/* ALERTS (alerts.js): a plate-toned segment between the well and STATE,
+   entered on the well's slant; its right edge runs on under STATE, which
+   draws that seam. Eyebrow over two indicators: a --warn triangle counting
+   minor alerts, a --danger diamond counting major ones. At zero both sit
+   faint. While an un-muted major is active the diamond flashes, hard on/off
+   like the old tray's rows -- the stand is moving, so this may. */
+.hs-alerts {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  flex: none;
+  margin-left: calc(-1 * var(--slant));
+  padding: 12px calc(8px + var(--slant)) 13px calc(12px + var(--slant));
+  background: var(--hdr-plate);
+  clip-path: var(--seg-l);
+  white-space: nowrap;
+}
+.hs-alerts .hs-label { display: flex; align-items: center; gap: 5px; }
+.hs-alerts-note { display: inline-flex; align-items: center; gap: 3px; }
+.hs-alerts-note svg { width: 11px; height: 11px; }
+.hs-alerts[data-muted="true"] .hs-alerts-note { color: var(--text-muted); }
+.hs-alerts[data-off="true"] .alert-ind { opacity: .5; }
+.hs-alerts-inds { display: flex; align-items: center; gap: 2px; margin: -3px 0 -3px -6px; }
+.alert-ind {
+  --ps: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px calc(4px + var(--ps)) 3px calc(4px + var(--ps));
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  clip-path: polygon(var(--ps) 0, 100% 0, calc(100% - var(--ps)) 100%, 0 100%);
+  font: inherit;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.alert-ind svg { width: 13px; height: 13px; flex: none; fill: currentColor; }
+.alert-ind .alert-n { width: 2ch; text-align: left; text-box: trim-both cap alphabetic; }
+.alert-ind[data-n="0"] svg { opacity: .45; }
+.alert-ind.minor:not([data-n="0"]) { color: var(--warn); }
+.alert-ind.major:not([data-n="0"]) { color: var(--danger); }
+.alert-ind:hover, .alert-ind[aria-expanded="true"] { background: var(--hdr-plate-hi); }
+.alert-ind:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--gold); }
+.alert-ind[data-flash="true"] { animation: alert-ind-flash .9s steps(1, end) infinite; }
+@keyframes alert-ind-flash {
+  0%  { background: var(--danger); color: #fff; }
+  50% { background: transparent; color: var(--danger); }
+}
+/* Without motion the alarm is still unmissable: lit solid instead of flashing. */
+@media (prefers-reduced-motion: reduce) {
+  .alert-ind[data-flash="true"] { animation: none; background: var(--danger); color: #fff; }
+}
 
 /* ------------------------------------------------- header: log recording */
 
-/* Sits in the header's free space, left of the status chips, on every page —
-   including Data, which has no sidebar and therefore had no way to start a
-   recording at all. Anchored to the left of the spacer so it does not shuffle
-   sideways as link chips appear and disappear. */
-/* Shrinkable, and the first thing in the header to give way. The nav links
-   and the status chips both have to survive a 1280-wide laptop; a log file
-   name does not, because it ellipsises to a green dot that still answers the
-   only urgent question this control asks. */
+/* LOG is one cell of the strip, of fixed width whatever it shows: the
+   readout (file name, elapsed in the eyebrow, rows/size in slots beside the
+   name) and a tray of action plates. Shrinkable, and the first thing in the
+   header to give way when the window narrows: the filename ellipsises, the
+   actions and the state do not. */
 .rec-control {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
   flex: 0 1 auto;
   min-width: 0;
   position: relative;
-  margin-left: 8px;
 }
-
-/* The button and the stop square keep their size — a truncated verb is worse
-   than a truncated filename. */
-.rec-control .rec-new {
-  flex: none;
-  gap: 6px;
-  padding: 4px 10px;
-  font-size: var(--fs-md);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.rec-control .rec-halt { flex: none; padding: 4px 8px; }
-.rec-control .rec-halt svg { color: var(--danger); }
-
-/* Green dot and the file name, or grey and "Not Currently Logging". It is a
-   button because it opens the recorded-file list, but it must read as a
-   status light first — no border, no hover lift, nothing that suggests
-   clicking it changes what is being recorded. */
-.rec-indicator {
+/* Never narrower than LOG + its elapsed time beside the actions: the name
+   may vanish, the fact that a file is open may not. */
+.rec-control { min-width: 254px; }
+.rec-readout { flex: 0 1 auto; width: 290px; min-width: 72px; }
+.rec-head { display: flex; align-items: baseline; gap: 8px; }
+.rec-elapsed { color: var(--ok); text-align: left; }
+.rec-acts {
   display: flex;
   align-items: center;
-  gap: 7px;
-  flex: 0 1 auto;
-  min-width: 0;
-  padding: 3px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  gap: 4px;
+  flex: none;
+  width: 182px;
+  padding: 0 12px 0 8px;   /* left: clear of the slanted seam before it */
+}
+/* Both edges on the slope (a 26px plate leans 26/47 of a slant), like the
+   segments around them; the extra left padding keeps the label centred. */
+.rec-acts .hdr-plate {
+  --ps: calc(var(--slant) * 26 / 47);
+  flex: 1 1 auto;
+  padding: 0 calc(6px + var(--ps));
+  clip-path: polygon(var(--ps) 0, 100% 0, calc(100% - var(--ps)) 100%, 0 100%);
+}
+
+/* A button because it opens the recorded-file list, but it reads as a value
+   first: no border, no fill. */
+.rec-indicator {
+  padding: 0;
+  border: none;
   background: transparent;
-  color: var(--text-faint);
   font: inherit;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  letter-spacing: .02em;
+  text-align: left;
   cursor: pointer;
 }
-.rec-indicator:hover { border-color: var(--border-strong); color: var(--text); }
-.rec-indicator .rec-dot {
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  background: var(--idle);
-  flex: none;
-}
-/* Clipped from the LEFT. Every filename here starts with the same stand name
-   and date — `Draco_20260828_131627_` — and ends with the part that tells one
-   run from another, so trimming the tail would cut exactly the characters
-   worth showing. `rtl` puts the ellipsis at the start; the isolate keeps the
-   name itself rendering left to right inside it. */
+.rec-indicator:hover .rec-name { text-decoration: underline; text-underline-offset: 3px; }
+/* Clipped from the LEFT. Every filename starts with the same stand name and
+   date and ends with the part that tells one run from another. `rtl` puts the
+   ellipsis at the start; the isolate keeps the name itself left to right.
+   Clipped sideways only: the box is trimmed to the caps, and clipping it
+   vertically would take the underscores and descenders with it. */
 .rec-indicator .rec-name {
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  overflow: hidden;
+  overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
@@ -301,37 +660,16 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
   unicode-bidi: isolate;
   text-align: left;
 }
-/* Rows and bytes: proof the file is filling, not just open. First thing
-   dropped when the header runs out of room — the tooltip still carries it. */
-.rec-indicator .rec-meta {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
-  white-space: nowrap;
-  flex: none;
-}
-@media (max-width: 1500px) {
-  .rec-indicator .rec-meta { display: none; }
-}
-.rec-indicator[data-active="true"] {
-  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
-  background: transparent;
-  color: var(--ok);
-}
-.rec-indicator[data-active="true"] .rec-dot {
-  background: var(--ok);
-  animation: pulse 1.6s ease-in-out infinite;
-}
-.rec-indicator[data-active="true"] .rec-name { color: var(--ok); }
+.rec-meta { display: flex; align-items: baseline; gap: 4px; flex: none; margin-left: auto; }
+.rec-meta[hidden] { display: none; }
+.rec-indicator[data-active="false"] { color: var(--text-faint); font-weight: 400; }
+.rec-indicator[data-active="true"] { color: var(--ok); }
 
-/* The recorded-file list, hung off the indicator instead of taking permanent
-   room in the sidebar. Nobody downloads yesterday's trace mid-test. */
+/* The recorded-file list, hung off the indicator. */
 .rec-files {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  position: fixed;               /* top / right set by chrome.js from the LOG cell */
   width: 340px;
-  max-height: 60vh;
+  max-height: calc(60vh / var(--tab-zoom, 1));
   overflow: auto;
   padding: 10px;
   border-radius: var(--radius-lg);
@@ -342,50 +680,20 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
 }
 .rec-files .section-title { margin-bottom: 7px; }
 
-/* Link indicators plus stand state. ARMED, ABORT and a dead DAQ are the last
-   things that may ever be squeezed off a narrow screen, so this row never
-   shrinks — the nav above gives way first. */
-/* Where the recording control sits on an operator station, the spectator
-   window says what it is instead. Deliberately quiet — info blue, not a
-   warning colour: nothing is wrong with this window, it just cannot command.
-   The label earns its space by explaining an otherwise bare header. */
-.spectator-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  margin-left: 8px;
-  padding: 3px 9px;
-  border-radius: var(--radius-sm);
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  background: transparent;
-  color: var(--info);
-  border: 1px solid color-mix(in srgb, var(--info) 40%, var(--border));
-}
-.spectator-badge svg { flex: none; }
+/* Where an operator station has the log readout, the spectator window says
+   what it is: info blue, not a warning -- it just cannot command. */
+.spectator-badge svg { flex: none; align-self: center; }
 
-.header-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-.header-status .chip { flex: none; }
-
+/* A small caps state label, outside the header (the Config page's status). */
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 3px 8px;
   border-radius: var(--radius-sm);
-  font-family: var(--mono);
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
   text-transform: uppercase;
   background: transparent;
@@ -393,26 +701,18 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
   border: 1px solid var(--border);
   white-space: nowrap;
 }
-.chip .dot {
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
-/* Coloured text and dot on a hairline tinted toward the same hue. The fill
-   stays dark: a header full of solid pills competes with the data. Warn and
-   danger earn a tint -- they are the states someone must act on. */
 .chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
 .chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--warn-bg); }
 .chip.danger { color: var(--danger); border-color: var(--danger); background: var(--danger-bg); }
 .chip.info { color: var(--info); border-color: color-mix(in srgb, var(--info) 40%, var(--border)); }
-.chip.live .dot { animation: pulse 1.6s ease-in-out infinite; }
 
+/* Still used by the valve, sensor and P&ID alarm states. */
 @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:.25 } }
 
 /* Hardware-link loss warning. Hangs from the header's bottom edge, out of
    flow and click-through: noticeable, but it never covers or displaces a
-   control and never needs dismissing. */
+   control and never needs dismissing. A real fault, so it may arrive with
+   motion -- once, not on a loop. */
 .link-alert {
   position: absolute;
   top: calc(100% + 6px);
@@ -421,7 +721,7 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw / var(--tab-zoom, 1) - 32px);
   pointer-events: none;
   z-index: 45;
 }
@@ -437,36 +737,48 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 22%);
+  box-shadow: var(--shadow-lg);
   animation: link-alert-in .2s ease-out;
 }
 .link-alert-row.danger { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); color: var(--danger); }
 .link-alert-row.warn { background: color-mix(in srgb, var(--warn) 14%, var(--surface)); color: var(--warn); }
-.link-alert-row strong { font-family: var(--mono); font-weight: 600; font-size: var(--fs-xs); letter-spacing: .08em; }
+.link-alert-row strong { font-weight: 600; font-size: var(--fs-xs); font-stretch: 75%; letter-spacing: .08em; }
 .link-alert-why { color: var(--text); opacity: .85; overflow: hidden; text-overflow: ellipsis; }
-.link-alert-row .dot {
-  width: 8px; height: 8px; border-radius: 50%; flex: none;
-  background: currentColor;
-  animation: pulse 1s ease-in-out infinite;
-}
 @keyframes link-alert-in { from { opacity: 0; transform: translateY(-4px); } }
 
+/* The plate resumes on the right: the clock, then the icon buttons, each a
+   slanted segment of equal width. Local time; while a sequence runs, its T+
+   takes the value and local time moves to the eyebrow. Both fit the same
+   9ch, so the clock never changes width. */
+.header-end {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  margin-left: calc(-1 * var(--slant));   /* the clock meets STATE on the slant */
+}
+.clock-plate {
+  flex: none;
+  padding: 12px calc(12px + var(--slant)) 13px calc(14px + var(--slant));
+}
 .clock {
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  letter-spacing: .02em;
-  color: var(--text-faint);
+  width: 9ch;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
+.clock-plate[data-seq="run"] .clock { color: var(--info); }
+.clock-plate[data-seq="hold"] .clock { color: var(--warn); }
 
 .icon-btn {
   display: inline-grid;
   place-items: center;
-  width: 26px; height: 26px;
+  width: 28px; height: 28px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font: inherit;
   font-size: var(--fs-base);
   cursor: pointer;
@@ -474,12 +786,22 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
 }
 .icon-btn:hover { background: var(--surface-3); color: var(--text); border-color: var(--border-strong); }
 .icon-btn svg { width: 14px; height: 14px; }
+/* On the plate: full-height segments of equal width. */
+.header-end .icon-btn {
+  width: calc(34px + 2 * var(--slant));   /* the parallelogram's centre is the box's: icons centre as is */
+  height: auto;
+  border: none;
+  border-radius: 0;
+  color: var(--text-muted);
+}
+.header-end .icon-btn:hover { background: var(--hdr-plate-hi); color: var(--text); }
+.header-end .icon-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--gold); }
 
 /* -------------------------------------------------------------- app layout */
 
 .app-body {
   display: flex;
-  height: calc(100vh - var(--header-h));
+  height: calc(100vh / var(--tab-zoom, 1) - var(--header-h));
   overflow: hidden;
 }
 
@@ -508,9 +830,9 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
    divided by its zoom, so once zoomed it is exactly as tall as the window. */
 .sidebar {
   --fit: 1;
-  --sb-h: calc(100vh - var(--header-h));
+  --sb-h: calc(100vh / var(--tab-zoom, 1) - var(--header-h));
   flex: none;
-  background: var(--bg);
+  background: var(--surface);
   border-left: 1px solid var(--border);
   overflow: hidden;
   display: flex;
@@ -552,7 +874,7 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
 .sidebar-col > .sidebar-section:last-child { border-bottom: none; }
 
 /* ARM / DISARM / ABORT: first thing in the column, always. */
-.sidebar-section.pinned { background: var(--bg); }
+.sidebar-section.pinned { background: var(--surface); }
 
 /* The event log takes whatever height the column has left. Basis 0 so the
    log's length never sets the column's height; the floor is what
@@ -567,9 +889,9 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
 }
 
 .section-title {
-  font-family: var(--mono);
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
   text-transform: uppercase;
   color: var(--text-faint);
@@ -592,15 +914,13 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
 }
 .page-head h1 {
   font-size: var(--fs-xl);
-  font-weight: 400;
+  font-weight: 600;
   margin: 0;
-  letter-spacing: -0.025em;
 }
 /* The sub line is a readout, not prose: channel counts and rates. */
 .page-head .sub {
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  letter-spacing: .02em;
+  font-size: var(--fs-sm);
+  font-stretch: 87.5%;
   color: var(--text-faint);
 }
 
@@ -609,9 +929,9 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
   align-items: center;
   gap: 9px;
   margin: 20px 0 9px;
-  font-family: var(--mono);
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
   text-transform: uppercase;
   color: var(--text-faint);
@@ -636,7 +956,9 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 12px;
+  /* Bare text nodes can't take text-box trimming, so the caps are centred by
+     hand: padding moves the text down by --cap-shift, the icon goes back up. */
+  padding: calc(6px + var(--cap-shift)) 12px calc(6px - var(--cap-shift));
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
@@ -648,17 +970,18 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
   user-select: none;
   white-space: nowrap;
 }
-.btn:hover:not(:disabled) { background: var(--surface-3); border-color: color-mix(in srgb, var(--text) 25%, var(--border-strong)); }
+.btn:hover:not(:disabled) { background: var(--surface-3); border-color: var(--text-faint); }
+.btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible, .nav a:focus-visible { outline: 1px solid var(--gold); outline-offset: 1px; }
 .btn:disabled { opacity: .38; cursor: not-allowed; }
-.btn svg { width: 13px; height: 13px; }
+.btn svg { width: 13px; height: 13px; translate: 0 calc(-1 * var(--cap-shift)); }
 
 .btn.wide { width: 100%; }
-.btn.sm { padding: 3px 8px; font-size: var(--fs-sm); }
+.btn.sm { padding: calc(3px + var(--cap-shift)) 8px calc(3px - var(--cap-shift)); font-size: var(--fs-sm); }
 /* "Primary" is neutral and inverted -- a light ink block on a dark page. The
    config accent is a signal colour, and a signal on every Save button stops
    meaning anything. */
-.btn.accent { background: var(--text); border-color: var(--text); color: var(--bg); }
-.btn.accent:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 86%, var(--bg)); border-color: transparent; }
+.btn.accent { border-color: var(--text-faint); }
+.btn.accent:hover:not(:disabled) { border-color: var(--text-muted); }
 .btn.ok { background: var(--ok-bg); border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); color: var(--ok); }
 .btn.danger { background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 65%, var(--border)); color: var(--danger); }
 .btn.ghost { background: transparent; border-color: var(--border); }
@@ -670,9 +993,9 @@ body.theme-ready * { transition: background-color .1s, border-color .1s, color .
 
 label.field {
   display: block;
-  font-family: var(--mono);
   font-size: var(--fs-xs);
-  font-weight: 500;
+  font-weight: 600;
+  font-stretch: 75%;
   letter-spacing: .08em;
   text-transform: uppercase;
   color: var(--text-faint);
@@ -683,53 +1006,70 @@ input[type="text"], input[type="number"], select, textarea {
   width: 100%;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-md);
 }
 input[type="text"]:hover:not(:disabled), input[type="number"]:hover:not(:disabled),
-select:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--border-strong); }
-input[type="number"] { font-family: var(--mono); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+select:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--text-faint); }
+input[type="number"] { font-size: var(--fs-md); }
+/* Focus is "where you are": the gold edge. */
 input:focus, select:focus, textarea:focus {
-  outline: 1px solid var(--text-muted);
+  outline: 1px solid var(--gold);
   outline-offset: -1px;
-  border-color: var(--text-muted);
+  border-color: var(--gold);
 }
-input[type="checkbox"] { accent-color: var(--text); }
+input[type="checkbox"] { accent-color: var(--gold); }
 input:disabled, select:disabled { opacity: .5; cursor: not-allowed; }
 
-textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; resize: vertical; }
+textarea { font-size: var(--fs-md); line-height: 1.5; resize: vertical; }
 
 /* ------------------------------------------------------------------ toasts */
 
+/* Every page but the Overview (whose toasts go to its Notifications log).
+   Bottom-left and click-through: a toast can sit over a control but never
+   takes its click. Each is a header plate (--hdr-plate on --hdr-line) with
+   the kind as the alerts' shape in front: diamond error, triangle warn,
+   circle ok, bar info. Error and warn also tint the plate. No slide-in:
+   nothing moves unless the stand is. */
 .toast-stack {
   position: fixed;
   bottom: 16px;
   left: 16px;
   display: flex;
   flex-direction: column-reverse;
-  gap: 8px;
+  gap: 4px;
   z-index: 100;
   pointer-events: none;
-  max-width: 460px;
+  max-width: 440px;
 }
 .toast {
-  pointer-events: auto;
-  padding: 8px 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 12px 7px 10px;
   border-radius: var(--radius);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  border-left: 2px solid var(--idle);
+  background: var(--hdr-plate);
+  border: 1px solid var(--hdr-line);
   box-shadow: var(--shadow-lg);
+  color: var(--text);
   font-size: var(--fs-md);
-  animation: toast-in .16s ease-out;
 }
-.toast.error { border-left-color: var(--danger); }
-.toast.warn { border-left-color: var(--warn); }
-.toast.ok { border-left-color: var(--ok); }
-@keyframes toast-in { from { opacity: 0; transform: translateX(-12px); } }
+.toast.error {
+  background: color-mix(in srgb, var(--danger) 14%, var(--hdr-plate));
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--hdr-line));
+}
+.toast.warn {
+  background: color-mix(in srgb, var(--warn) 12%, var(--hdr-plate));
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--hdr-line));
+}
+.toast-shape { flex: none; display: inline-grid; color: var(--info); }
+.toast-shape svg { width: 10px; height: 10px; fill: currentColor; }
+.toast-shape.error { color: var(--danger); }
+.toast-shape.warn { color: var(--warn); }
+.toast-shape.ok { color: var(--ok); }
 
 /* ------------------------------------------------------------------ modal */
 
@@ -749,10 +1089,10 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
   border-color: var(--border-strong);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
-  width: min(440px, calc(100vw - 32px));
+  width: min(440px, calc(100vw / var(--tab-zoom, 1) - 32px));
   padding: 18px 20px 16px;
 }
-.modal h2 { margin: 0 0 8px; font-size: 19px; font-weight: 400; letter-spacing: -0.02em; }
+.modal h2 { margin: 0 0 8px; font-size: var(--fs-xl); font-weight: 600; }
 .modal p { margin: 0 0 18px; color: var(--text-muted); font-size: var(--fs-md); }
 .modal .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
@@ -771,19 +1111,42 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
-::-webkit-scrollbar-thumb:hover { background: var(--border-strong); background-clip: padding-box; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: var(--radius-sm); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-faint); background-clip: padding-box; }
 ::-webkit-scrollbar-corner { background: transparent; }
 
-/* The log control took the header's slack, so the decorations give it back
-   before anything load-bearing does. The stand badge duplicates the browser
-   tab title; the nav's padding is generous. Both go first, and the log
-   indicator absorbs whatever is still missing by clipping its filename. */
-@media (max-width: 1440px) {
-  .brand .brand-stand { display: none; }
-  .nav a { padding: 0 8px; }
+/* The header gives back room in this order, so a stand with several links
+   and a running sequence still fits: tab icons; the link rates and
+   ages and the log's rows/size (all in their tooltips); padding; then the
+   .compact set below, but only if it still overflows; at 1100 the nav labels
+   for icons. The log's file name absorbs whatever is still missing. */
+@media (max-width: 1700px) {
+  .nav svg { display: none; }
 }
-
+@media (max-width: 1600px) {
+  .hs-link .hs-sub, .rec-indicator .rec-meta { display: none; }
+  .rec-readout { width: 200px; }
+}
+@media (max-width: 1440px) {
+  /* Tighter, but every slanted segment keeps a slant's clearance. */
+  .nav a { padding: 0 calc(6px + var(--slant)) 1px calc(5px + var(--slant)); }
+  .hs-item, .rec-readout { padding-inline: 10px; }
+  .hs-state { padding: 0; }
+  .hs-state-read { padding-left: calc(10px + var(--slant)); padding-right: 10px; }
+  .hs-alerts { padding-inline: calc(10px + var(--slant)) calc(6px + var(--slant)); }
+  .clock-plate { padding-inline: calc(10px + var(--slant)); }
+  .rec-control { padding: 0; }
+}
+/* Then, only when this stand's readouts actually overflow (several links and
+   a sequence at once -- chrome.js fitHeader() sets .compact): the clock goes
+   (the OS shows the time) and the sequence's T+ moves back into its readout;
+   the stand name and the log actions' words (the glyphs stay) go with it. */
+.app-header.compact .clock-plate { display: none; }
+.app-header.compact .hs-sub.seq-t { display: inline-block; }
+.app-header.compact .brand-stand,
+.app-header.compact .rec-act span { display: none; }
+.app-header.compact .rec-acts { width: 98px; }
+.app-header.compact .rec-control { min-width: 170px; }
 /* Two columns cost the content area ~290px, so the sidebar starts giving it
    back earlier than the one-column layout had to. Both columns narrow at
    once: shrinking only one would put the bang-bang cards and the sequence
@@ -791,7 +1154,21 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
    numeric fields to lose. */
 
 @media (max-width: 1100px) {
+  /* Icons come back when the labels go, or the tabs would be empty. */
   .nav a span { display: none; }
+  .nav svg { display: block; }
+  .hs-item, .rec-readout { padding-inline: 8px; }
+  .hs-state, .rec-control { padding: 0; }
+  .rec-readout { min-width: 60px; }
+  /* ARM / DISARM give up label padding (not the STATE segment's ARMED clearance). */
+  .arm-act { width: calc(38px + 2 * var(--slant)); }
+  .arm-acts .hdr-plate:last-child { width: calc(52px + 3 * var(--slant)); }
+  /* The log actions keep their glyphs only (each has a tooltip). */
+  .rec-act span { display: none; }
+  .rec-acts { width: 98px; }
+  .rec-control, .app-header.compact .rec-control { min-width: 158px; }
+  /* Last to go, and only when crowded: which driver this is (it never changes mid-test). */
+  .app-header.compact .hs-stand { display: none; }
 }
 
 /* -------------------------------------------------------------- login page */
@@ -800,8 +1177,8 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
    the same tokens as everything behind it so unlocking does not feel like
    crossing into a different program. */
 .login-page {
-  min-height: 100vh;
-  min-height: 100dvh;
+  min-height: calc(100vh / var(--tab-zoom, 1));
+  min-height: calc(100dvh / var(--tab-zoom, 1));
   display: grid;
   place-items: center;
   padding: 24px 16px;
@@ -813,7 +1190,6 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   background: var(--surface);
-  box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -822,11 +1198,11 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
   display: flex;
   align-items: center;
   gap: 9px;
-  font-weight: 700;
+  font-weight: 600;
   margin-bottom: 6px;
 }
 .login-brand .org-logo { height: 19px; width: auto; display: block; }
-.login-brand .brand-mark { color: var(--accent); font-size: var(--fs-lg); }
+.login-brand .brand-mark { color: var(--text); font-size: var(--fs-lg); }
 .login-brand .brand-stand {
   display: flex;
   align-items: center;
@@ -834,13 +1210,14 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
   padding-left: 9px;
   border-left: 1px solid var(--border);
   font-weight: 600;
-  font-size: var(--fs-md);
+  font-stretch: 75%;
+  font-size: var(--fs-lg);
   color: var(--text-muted);
-  letter-spacing: .08em;
+  letter-spacing: .1em;
   text-transform: uppercase;
 }
 .login-brand .stand-logo { height: 24px; width: auto; display: block; }
-.login-card h1 { margin: 0; font-size: 22px; font-weight: 400; letter-spacing: -0.025em; }
+.login-card h1 { margin: 0; font-size: var(--fs-xl); font-weight: 600; }
 .login-lead { margin: 0 0 6px; font-size: var(--fs-base); color: var(--text-muted); }
 /* Big, monospace, centred: a PIN is typed with one hand on a phone at a
    pad, and the dots have to be countable. */
@@ -848,16 +1225,15 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
   width: 100%;
   padding: 12px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
   color: var(--text);
   font: inherit;
-  font-family: var(--mono);
   font-size: 24px;
   letter-spacing: .35em;
   text-align: center;
 }
-.login-card .btn { padding: 10px 14px; font-size: var(--fs-base); }
+.login-card .btn { padding: calc(10px + var(--cap-shift)) 14px calc(10px - var(--cap-shift)); font-size: var(--fs-base); }
 .login-msg {
   margin: 0;
   min-height: 1.4em;
@@ -902,31 +1278,44 @@ textarea { font-family: var(--mono); font-size: var(--fs-md); line-height: 1.5; 
   body {
     display: flex;
     flex-direction: column;
-    height: 100vh;
-    height: 100dvh;
+    height: calc(100vh / var(--tab-zoom, 1));
+    height: calc(100dvh / var(--tab-zoom, 1));
   }
   .app-header {
     height: auto;
     min-height: var(--header-h);
     flex: none;
     flex-wrap: wrap;
-    gap: 6px 8px;
-    padding: 6px 10px;
+    gap: 0;
+    padding: 0 0 var(--rule);
   }
-  .app-header .clock { display: none; }
-  .app-header .brand .brand-stand { display: flex; }
+  .app-header .clock-plate { display: none; }
   .app-header .nav a span { display: none; }
+  /* The first row keeps the full header height; cells only stretch to it. */
+  .app-header .brand, .app-header .nav, .header-end { min-height: calc(var(--header-h) - 1px); }
+  .header-end { margin-left: auto; }
+  .header-end > :first-child { margin-left: 0; }
   /* A spectator's nav has one link, to the page it is already on. */
   body.spectator .nav { display: none; }
-  .spectator-badge { margin-left: 0; padding: 4px 9px; font-size: var(--fs-xs); }
   .rec-control { display: none; }
-  .header-status {
+  /* Second row: the well (readouts) and STATE, full width under a hairline. */
+  .header-well {
     order: 10;
-    flex: 1 1 100%;
+    flex: 1 1 auto;
     flex-wrap: wrap;
-    gap: 5px;
+    margin-left: 0;
+    padding-left: 0;
+    clip-path: none;
+    border-top: 1px solid var(--border-strong);
   }
-  .header-status:empty { display: none; }
+  .hs-alerts { order: 11; margin-left: 0; padding: 6px 10px; gap: 6px; clip-path: none; border-top: 1px solid var(--border-strong); }
+  .hs-state { order: 12; margin-left: 0; border-top: 1px solid var(--border-strong); }
+  .header-status { flex-wrap: wrap; }
+  .header-status .hs-item { padding: 6px 10px; justify-content: flex-start; }
+  /* Wrapped rows are not the band's height, so not its slope: plain hairlines. */
+  .header-status .hs-item::before { display: none; }
+  .header-status .hs-item + .hs-item { border-left: 1px solid var(--border); }
+  .hs-sub.seq-t { display: inline; }
   .app-body {
     height: auto;
     flex: 1;
